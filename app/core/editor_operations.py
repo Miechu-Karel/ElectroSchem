@@ -4,6 +4,9 @@ from app.core.component_defaults import apply_defaults
 
 
 def add_component(project, sheet, library_id, x, y, settings=None):
+    from app.core.migration import safe_mode
+    if safe_mode(project):
+        raise ValueError("Zakończ przegląd migracji przed dodawaniem elementów.")
     component = project.new_component(library_id, x, y)
     if settings is not None: apply_defaults(component, settings)
     sheet.components.append(component)

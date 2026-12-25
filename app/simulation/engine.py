@@ -233,6 +233,9 @@ class _Circuit:
             except (ValueError, OverflowError, OSError, SyntaxError) as exc:
                 errors.append(label+": "+self.t("missing/invalid parameters", "brak lub błędne parametry")+f" ({exc})")
                 continue
+            if d.symbol=="magnet_coil":
+                # The moving magnet supplies an EMF across a winding with finite resistance.
+                params["generator_coil"]=True
             initial = params.get("sim_initial_voltage", 0.0)
             self.devices.append(Device(c, model.kind, nodes, params, previous=initial,
                 closed=False if model.kind in {"tactile", "joystick"} else params.get("sim_closed") == "true"))
@@ -243,11 +246,13 @@ class _Circuit:
         if self.ground is None and logical: self.ground = -1
         for device in self.devices:
             if device.kind == "logic_output": device.nodes = (device.nodes[0],self.ground)
-        if not self.sources and not logical:
+        generators=[d for d in self.devices if d.parameters.get("generator_coil")]
+        if not self.sources and not logical and not generators:
             errors.append(self.t("Add a supply rail, battery or AC source.", "Dodaj szynę zasilania, baterię lub źródło AC."))
         if self.ground is None:
             physical_sources=[d for d in self.sources if len(d.nodes)==2]
             if physical_sources: self.ground=physical_sources[0].nodes[1]
+            elif generators: self.ground=generators[0].nodes[1]
             elif self.sources:
                 errors.append(self.t("Supply rails require a GND symbol connected to the return path.", "Szyny zasilania wymagają symbolu GND połączonego z torem powrotnym."))
         # Wiele symboli +5V to jedna idealna szyna, a nie równoległe źródła,
@@ -295,6 +300,24 @@ class _Circuit:
         self.i2c_pending=[]
         for cid,script in self.scripts.items():
             script.bus_write=lambda bus,address,value,key=cid:self.write_i2c(key,bus,address,value)
+            script.bus_write_register=lambda bus,address,register,value,key=cid:self.write_i2c_register(key,bus,address,register,value)
+            script.bus_read=lambda bus,address,register,key=cid:self.read_i2c(key,bus,address,register)
+            script.spi_transfer=lambda bus,device,data,mode,key=cid:self.transfer_spi(key,bus,device,data,mode)
+            script.uart_write=lambda data,key=cid:self.write_uart(key,data)
+
+    def write_uart(self,cid,data):
+        """Route byte streams only across an explicitly wired TX→RX net."""
+        sender=next((d for d in self.devices if d.component.id==cid and d.kind=="mcu_gpio"),None)
+        if sender is None: return
+        gpio=sender.parameters.get("gpio",{})
+        tx=next((gpio[k] for k in ("GPIO14","GPIO1","GPIO43","D1") if k in gpio),None)
+        if tx is None: return
+        for receiver in self.devices:
+            if receiver.kind!="mcu_gpio" or receiver.component.id==cid: continue
+            pins=receiver.parameters.get("gpio",{})
+            rx=next((pins[k] for k in ("GPIO15","GPIO3","GPIO44","D0") if k in pins),None)
+            if rx==tx and receiver.component.id in self.scripts:
+                self.scripts[receiver.component.id].receive_uart(data)
 
     def i2c_targets(self,cid,bus=1):
         device=next(d for d in self.devices if d.component.id==cid)
@@ -302,7 +325,7 @@ class _Circuit:
         pairs=(("GPIO2","GPIO3"),("A4","A5"),("GP4","GP5"),("GPIO21","GPIO22")) if bus==1 else (("GPIO0","GPIO1"),("A4","A5"))
         pair=next(((gpio[a],gpio[b]) for a,b in pairs if a in gpio and b in gpio),None)
         if pair is None: return []
-        return [d for d in self.devices if d.kind=="lcd_i2c" and
+        return [d for d in self.devices if d.kind in {"lcd_i2c","i2c_motion_sensor"} and
                 (d.parameters["pins"]["SDA"],d.parameters["pins"]["SCL"])==pair and
                 d.parameters["pins"]["GND"]==p["ground"]]
 
@@ -310,8 +333,99 @@ class _Circuit:
         targets=[d for d in self.i2c_targets(cid,bus) if int(d.parameters["sim_address"])==address]
         if len(targets)!=1:
             raise ValueError(self.t("I2C device not found or address conflict; check SDA, SCL, GND and address.","Nie znaleziono urządzenia I2C lub konflikt adresów; sprawdź SDA, SCL, GND i adres.")+f" (0x{address:02X})")
+        if targets[0].kind=="i2c_motion_sensor":
+            targets[0].state["i2c_register_pointer"]=value&255
+            return
         if len(self.i2c_pending)>=4096: raise ValueError("I2C transaction limit exceeded")
         self.i2c_pending.append((targets[0],value))
+
+    def write_i2c_register(self,cid,bus,address,register,value):
+        targets=[d for d in self.i2c_targets(cid,bus) if int(d.parameters["sim_address"])==address]
+        if len(targets)!=1 or targets[0].kind!="i2c_motion_sensor":
+            raise ValueError("I2C register device not found or ambiguous")
+        targets[0].state.setdefault("registers",{})[int(register)&255]=int(value)&255
+
+    def read_i2c(self,cid,bus,address,register):
+        targets=[d for d in self.i2c_targets(cid,bus) if int(d.parameters["sim_address"])==address]
+        if len(targets)!=1:
+            raise ValueError(self.t("I2C device not found or address conflict","Nie znaleziono urządzenia I2C lub konflikt adresów")+f" (0x{address:02X})")
+        device=targets[0]
+        if device.kind!="i2c_motion_sensor":
+            raise ValueError("I2C reads are not supported by this peripheral")
+        p=device.parameters
+        voltage=self.result.voltages.get(p["pins"]["VCC"],0)-self.result.voltages.get(p["pins"]["GND"],0)
+        if voltage<2.0: raise ValueError("I2C motion sensor has no power")
+        if register in device.state.get("registers",{}):
+            return device.state["registers"][register]
+        if register==0x0F and "LSM6DS3" in p["name"]: return 0x69
+        if register==0x75 and "MPU6050" in p["name"]: return 0x68
+        if "MMA7660" in p["name"]:
+            if 0<=register<3:
+                value=int(round(float(p[f"sim_{'xyz'[register]}"])*21.0))
+                return value & 0x3f
+            return 0
+        if 0x28<=register<=0x2D:
+            axis="xyz"[(register-0x28)//2]
+            value=int(max(-2,min(2,float(p[f"sim_{axis}"]))*2**14))
+            return (value & 255) if register%2==0 else ((value>>8)&255)
+        if "MMA7660" not in p["name"] and 0x22<=register<=0x27:
+            axis="xyz"[(register-0x22)//2]
+            value=int(max(-2000,min(2000,float(p[f"sim_g{axis}"]))*16.4))
+            return (value & 255) if register%2==0 else ((value>>8)&255)
+        if "MPU6050" in p["name"] and (0x3B<=register<=0x40 or 0x43<=register<=0x48):
+            offset=register-(0x3B if register<=0x40 else 0x43)
+            axis="xyz"[offset//2]
+            key=f"sim_{axis}" if register<=0x40 else f"sim_g{axis}"
+            scale=2**14 if register<=0x40 else 16.4
+            value=int(max(-32768,min(32767,float(p[key])*scale)))
+            return (value&255) if offset%2==0 else ((value>>8)&255)
+        return 0
+
+    def transfer_spi(self,cid,bus,device,data,mode=0):
+        """Handle simulated spidev transactions to a wired Raspberry Pi SPI slave."""
+        board=next((d for d in self.devices if d.component.id==cid and d.kind=="mcu_gpio"),None)
+        if board is None or "Raspberry Pi" not in board.parameters.get("name","") or "Pico" in board.parameters.get("name",""):
+            raise ValueError("spidev requires a Raspberry Pi GPIO board")
+        if bus!=0 or device not in {0,1} or mode not in {0,3}:
+            raise ValueError("Simulated Raspberry Pi supports SPI bus 0, CE0/CE1 and mode 0 or 3")
+        gpio=board.parameters["gpio"]
+        ce="GPIO8" if device==0 else "GPIO7"
+        expected={"CS/SHDN":gpio.get(ce),"CLK":gpio.get("GPIO11"),"DIN":gpio.get("GPIO10"),"DOUT":gpio.get("GPIO9")}
+        adc=next((d for d in self.devices if d.kind=="adc_spi" and
+                  all(node is not None and d.parameters["pins"].get(pin)==node for pin,node in expected.items())),None)
+        if adc is None:
+            pot=next((d for d in self.devices if d.kind=="digital_pot" and
+                      all(node is not None and d.parameters["pins"].get(pin)==node for pin,node in
+                          {"CS":expected["CS/SHDN"],"SCK":expected["CLK"],"SI":expected["DIN"]}.items())),None)
+            if pot is not None:
+                if len(data)<2:
+                    raise ValueError("MCP41010 transfer must contain a command and data byte")
+                word=(int(data[0])<<8)|int(data[1])
+                if (word>>8)&1:
+                    command=(word>>12)&3
+                    if command==1: pot.state.update(wiper=word&255,shutdown=False)
+                    elif command==2: pot.state["shutdown"]=True
+                return [0]*len(data)
+            raise ValueError(self.t("No supported SPI peripheral is wired to this bus and chip-select","Do tej magistrali i wyboru układu nie podłączono obsługiwanego urządzenia SPI"))
+        pins=adc.parameters["pins"]
+        volts=self.result.voltages
+        ground=volts.get(pins["AGND"],0.0)
+        reference=volts.get(pins["VREF"],3.3)-ground
+        supply=volts.get(pins["VDD"],3.3)-volts.get(pins["DGND"],0.0)
+        if supply<2.7 or reference<=0:
+            raise ValueError(self.t("MCP3008 needs power and a positive voltage reference","MCP3008 wymaga zasilania i dodatniego napięcia odniesienia"))
+        if len(data)<3 or data[0]&1==0:
+            raise ValueError("MCP3008 transfer must contain a start bit and three command bytes")
+        command=data[1]
+        channel=(command>>4)&7
+        signal=volts.get(pins[f"CH{channel}"],ground)-ground
+        if not command&0x80:
+            other=volts.get(pins[f"CH{channel^1}"],ground)-ground
+            signal-=other
+        code=max(0,min(1023,int(1024*signal/reference)))
+        adc.state["spi_code"]=code
+        response=[0,(code>>8)&0x03,code&0xff]
+        return response[:len(data)]+[0]*max(0,len(data)-3)
 
     def commit_i2c(self,result):
         from app.simulation.peripherals import lcd_byte,finish as peripheral_finish
@@ -319,6 +433,9 @@ class _Circuit:
         for device,value in pending:
             if not device.state.get("powered"):
                 raise SimulationError(self.t("I2C device has no power.","Urządzenie I2C nie ma zasilania."))
+            if device.kind=="i2c_motion_sensor":
+                device.state["i2c_register_pointer"]=value&255
+                continue
             device.state["lcd"]=lcd_byte(device.state.get("lcd",{}),value,device.parameters.get("sim_text_encoding","utf-8"))
         for device in {id(d):d for d,_ in pending}.values():
             peripheral_finish(device,device.state,result,self.t)
@@ -408,7 +525,13 @@ class _Circuit:
                 elif d.kind in {"capacitor", "polar_capacitor"}:
                     g = p["value"]/dt
                     offset = -g*d.previous
-                elif d.kind == "inductor": g, offset = dt/p["value"], d.previous
+                elif d.kind == "inductor":
+                    if p.get("generator_coil"):
+                        g=1/10.0
+                        offset=-g*float(p.get("sim_induced_voltage",0.0))
+                    else:
+                        g=dt/p["value"]
+                        offset=d.previous
                 elif d.kind in {"led", "diode"}:
                     conducting=volts_guess[d.nodes[0]]-volts_guess[d.nodes[1]]>p["sim_forward_voltage"]
                     g = .1 if conducting else 1e-12
@@ -566,6 +689,10 @@ class _Circuit:
                 # i umownemu progowi awarii; nie zmienia rezystancji włókna.
                 d.previous += (v*current-d.previous)*(1-exp(-dt/.05))
                 result.brightness[cid] = min(1, d.previous/p["value"])
+                if generators_active := any(s.parameters.get("generator_coil") and abs(s.parameters.get("sim_induced_voltage",0))>.01 for s in self.devices):
+                    # Mouse motion is sampled in wall time. Show the instantaneous
+                    # power during that short educational generator pulse.
+                    result.brightness[cid]=max(result.brightness[cid],min(1,max(0,v*current)/p["value"]))
                 if d.previous > p["value"]*1.44 or abs(v) > p["sim_rated_voltage"]*2:
                     fault = self.t("Lamp overload (simplified threshold)", "Przeciążenie żarówki (próg uproszczony)")
             if fault: result.faults[cid] = f"{d.component.reference}: {fault} ({v:.4g} V, {current:.4g} A)"
@@ -625,6 +752,8 @@ class _MeasurementCircuit:
 
 
 def _measurement_island(sheet,custom):
+    if any((d:=get_definition(c.library_id,custom)) and d.symbol=="magnet_coil" for c in sheet.components):
+        return False
     models=[behavior_for(get_definition(c.library_id,custom)) for c in sheet.components]
     allowed={"resistor","variable_resistor","lamp","led","diode","dc_motor","potentiometer","switch","tactile","spdt","multi_switch","inductor","capacitor","polar_capacitor","connector","ground","meter","ammeter"}
     return bool(models) and all(m and m.kind in allowed for m in models)
@@ -731,11 +860,18 @@ class Circuit:
         if self.result.faults: raise SimulationError("Zresetuj lub wznów sprawne obwody" if self.language=="pl" else "Reset or resume healthy circuits")
         # Sampling configuration errors must never become component explosions,
         # and no island may advance before all active islands pass this check.
+        invalid=set()
         for i,part in enumerate(self.parts):
-            if i not in self.disabled: part.validate_time_step(dt)
+            if i in self.disabled: continue
+            try: part.validate_time_step(dt)
+            except SimulationError as exc:
+                if len(self.parts)==1: raise
+                cid=part.sheet.components[0].id
+                part.result.faults[cid]=str(exc)
+                invalid.add(i)
         merged=Result(self.time+dt,warnings=dict(self.ignored_warnings))
         for i,(part,mapping) in enumerate(zip(self.parts,self.maps)):
-            if i in self.disabled:
+            if i in self.disabled or i in invalid:
                 result=part.result
             else:
                 try: result=part.step(dt)

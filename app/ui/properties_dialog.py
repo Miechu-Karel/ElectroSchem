@@ -106,7 +106,8 @@ class ComponentPropertiesDialog(QDialog):
                       "Hz": ("Frequency:", "Częstotliwość:")}
             form.addRow(self.t(*labels.get(definition.default_unit, ("Value:", "Wartość:"))), self.value)
             form.addRow(self.t("Unit:", "Jednostka:"), self.unit)
-            form.addRow("", self.show_value)
+            if definition.name != "Zasilacz laboratoryjny":
+                form.addRow("", self.show_value)
         if self.extra_value is not None:
             label = self.t("Voltage:", "Napięcie:") if self._extra_key == "voltage" else self.t("Colour:", "Kolor:")
             form.addRow(label, self.extra_value)
@@ -144,6 +145,19 @@ class ComponentPropertiesDialog(QDialog):
                 self.code_folder_button.clicked.connect(lambda: self._edit_board_code(parent,folder=True))
                 form.addRow(self.code_folder_button)
         model = behavior_for(definition)
+        from app.libraries.display_profiles import display_profile
+        self.panel_position=None
+        self.panel_rotation=None
+        if model and (model.kind in {"potentiometer","variable_resistor","keypad","joystick","encoder","usb_keyboard","lab_source","ldr","analog_sensor","ultrasonic","solar","lcd_i2c"} or display_profile(definition) or definition.name in {"Oscyloskop","Panel słoneczny"}):
+            self.panel_position=QComboBox()
+            for key,en,pl in (("above","Above","Nad"),("right","Right","Po prawej"),("below","Below","Pod"),("left","Left","Po lewej")):
+                self.panel_position.addItem(self.t(en,pl),key)
+            self.panel_position.setCurrentIndex(max(0,self.panel_position.findData(component.properties.get("sim_panel_position","above"))))
+            self.panel_rotation=QComboBox()
+            for angle in (0,90,180,270): self.panel_rotation.addItem(f"{angle}°",str(angle))
+            self.panel_rotation.setCurrentIndex(max(0,self.panel_rotation.findData(str(component.properties.get("sim_panel_rotation","0")))))
+            form.addRow(self.t("Panel position:","Położenie panelu:"),self.panel_position)
+            form.addRow(self.t("Panel rotation:","Obrót panelu:"),self.panel_rotation)
         if model:
             for parameter in model.parameters:
                 raw = str(component.properties.get(parameter.key, parameter.default))
@@ -336,4 +350,8 @@ class ComponentPropertiesDialog(QDialog):
             key: field.currentData() if isinstance(field, QComboBox) else field.text().strip() +
                 (" " + self.simulation_units[key].text().strip() if key in self.simulation_units and field.text().strip() != "auto" else "")
             for key, field in self.simulation_fields.items()}
+        if self.panel_position is not None:
+            self.values["simulation_properties"].update(
+                sim_panel_position=self.panel_position.currentData(),
+                sim_panel_rotation=self.panel_rotation.currentData())
         super().accept()

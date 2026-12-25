@@ -78,6 +78,8 @@ class AppSettings:
     stop_on_fault: bool = True
     editor_path: str = ""
     default_directory: str = field(default_factory=documents_directory)
+    startup_project: str = ""
+    startup_project_mode: str = "continue"
     default_code_directory: str = field(default_factory=default_code_directory)
     # Cloud-project storage is opt-in; local files remain the safe default.
     cloud_default_location: str = "local"
@@ -223,6 +225,9 @@ def load_settings(store: QSettings | None = None) -> AppSettings:
     if result.cloud_provider == "none":
         result.cloud_default_location = "local"
     result.scope_size=str(store.value('scope_size',result.scope_size))
+    result.startup_project=str(store.value('startup_project',''))
+    result.startup_project_mode=str(store.value('startup_project_mode','continue'))
+    if result.startup_project_mode not in {'continue','template'}: result.startup_project_mode='continue'
     result.rotation_direction=str(store.value('rotation_direction','cw'))
     result.wires_through_cases=str(store.value('wires_through_cases','false')).lower() in ('true','1')
     paint_color = str(store.value('wire_paint_color', result.wire_paint_color))
@@ -349,6 +354,8 @@ def save_settings(settings: AppSettings, store: QSettings | None = None) -> None
         store.remove(removed_provider_key)
     store.remove("github_auto_pull")
     store.setValue('rotation_direction',settings.rotation_direction)
+    store.setValue('startup_project',settings.startup_project)
+    store.setValue('startup_project_mode',settings.startup_project_mode)
     store.setValue('wires_through_cases',settings.wires_through_cases)
     color = settings.wire_paint_color if re.fullmatch(r"#[0-9A-Fa-f]{6}", str(settings.wire_paint_color)) else AppSettings().wire_paint_color
     store.setValue('wire_paint_color', color)

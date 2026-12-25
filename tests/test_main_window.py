@@ -38,7 +38,7 @@ class MainWindowTests(unittest.TestCase):
 
     def test_version_localization_icons_and_no_properties_dock(self):
         window = self.window
-        self.assertEqual(APP_VERSION, "1.4.0")
+        self.assertEqual(APP_VERSION, "1.5.0")
         self.assertFalse(window.windowIcon().isNull())
         self.assertEqual({(size.width(), size.height())
                           for size in window.windowIcon().availableSizes()},

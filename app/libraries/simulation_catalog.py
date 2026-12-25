@@ -124,6 +124,9 @@ def behavior_for(definition):
     from app.libraries.alpha134_models import behavior as behavior134
     added = behavior134(definition)
     if added: return added
+    from app.libraries.alpha150_models import behavior as behavior150
+    added=behavior150(definition)
+    if added: return added
     from app.libraries.alpha130_models import behavior
     added = behavior(definition)
     if added: return added

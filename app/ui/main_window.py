@@ -35,7 +35,7 @@ from app.canvas.page import drawing_regions, title_block_rect
 from app.ui.sheet_tabs import SheetTabBar
 from app.ui.shortcuts import EditorShortcuts
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 ICON_DIR = Path(__file__).resolve().parents[2] / "icons"
 
 
@@ -120,6 +120,13 @@ class MainWindow(QMainWindow):
         self.current_file: Path | None = None
         self.current_cloud_file = None
         self.current_cloud_provider = ""
+        if self.settings.startup_project:
+            try:
+                self.project = load_project(self.settings.startup_project)
+                if self.settings.startup_project_mode == "continue":
+                    self.current_file = Path(self.settings.startup_project)
+            except (OSError, ValueError, TypeError, OverflowError):
+                pass  # Keep a usable empty project when the configured file is unavailable.
         self._cloud_busy = False
         self._github_busy = False
         self._github_queue = []
@@ -191,8 +198,8 @@ class MainWindow(QMainWindow):
         self.open_action = self._action("Open project…", "Otwórz projekt…", self.open_project, QKeySequence.StandardKey.Open)
         self.save_action = self._action("Save", "Zapisz", self.save_project, QKeySequence.StandardKey.Save)
         self.save_as_action = self._action("Save as…", "Zapisz jako…", self.save_project_as, QKeySequence.StandardKey.SaveAs)
-        self.quick_open_action = self._action("Open default project", "Otwórz domyślny projekt", self.open_default_location, "Alt+O")
-        self.quick_save_action = self._action("Save default project", "Zapisz domyślny projekt", self.save_default_location, "Alt+S")
+        self.quick_open_action = self._action("Open project by default", "Otwórz projekt domyślnie", self.open_default_location, "Alt+O")
+        self.quick_save_action = self._action("Save project by default", "Zapisz projekt domyślnie", self.save_default_location, "Alt+S")
         self.github_pull_action = self._action("Pull from GitHub", "Pobierz z GitHuba", lambda: self._queue_github_operation("pull"))
         self.github_push_action = self._action("Push to GitHub", "Wyślij do GitHuba", lambda: self._queue_github_operation("push"))
         self.save_asset_action = self._action("Save as Asset…", "Zapisz jako Asset…", self.save_as_asset)
@@ -234,6 +241,7 @@ class MainWindow(QMainWindow):
         self.settings_action = self._action("Settings…", "Ustawienia…", lambda: self.show_settings())
         self.code_action = self._action("Edit code…", "Edytuj kod…", self.open_code, icon="edit_code.png")
         self.simulation_action = self._action("Simulation sandbox", "Sandbox symulacji", self.show_simulation, "F5", icon="run_simulation.png")
+        self.migration_action = self._action("Migration review…", "Przegląd migracji…", self.review_migration, icon="migration.png")
         self.add_component_action = self._action("Add component", "Dodaj element", self.open_add_menu, icon="add_component.png")
         self.search_action = self._action("Find component…", "Wyszukaj element…", self.search_components, icon="search.png")
         self.document_action = self._action("Drawing information…", "Dane tabliczki rysunkowej…", self.edit_document_info)
@@ -279,7 +287,7 @@ class MainWindow(QMainWindow):
         tools_menu.addSeparator()
         tools_menu.addActions([self.search_action, self.fit_page_action])
         tools_menu.addSeparator()
-        tools_menu.addActions([self.code_action, self.simulation_action])
+        tools_menu.addActions([self.code_action, self.simulation_action, self.migration_action])
         tools_menu.addAction(self.ai_action)
         options_menu = self.menuBar().addMenu(self.t("Options", "Opcje"))
         options_menu.addActions([self.settings_action, self.help_action])
@@ -407,19 +415,19 @@ class MainWindow(QMainWindow):
             return
         menu_pos = global_pos or QCursor.pos()
         menu = QMenu(self)
-        self._populate_library_menu(menu, index, menu_pos)
+        self._populate_library_menu(menu, index, global_pos)
         try:
             menu.exec(menu_pos)
         finally:
             menu.deleteLater()
 
-    def open_add_menu(self):
+    def open_add_menu(self,global_pos=None):
         """Ctrl+A, A: całe dodawanie w jednym menu przy kursorze."""
-        menu_pos = QCursor.pos()
+        menu_pos = global_pos or QCursor.pos()
         menu = QMenu(self)
         for index, (en, pl, _, _) in enumerate(LIBRARY_GROUPS):
             branch = menu.addMenu(self.t(en, pl))
-            self._populate_library_menu(branch, index, menu_pos)
+            self._populate_library_menu(branch, index, global_pos)
         menu.addSeparator()
         menu.addAction(self.t("Add sheet", "Dodaj arkusz"), self.add_sheet)
         menu.addAction(self.t("Add comment", "Dodaj komentarz"),
@@ -512,12 +520,17 @@ class MainWindow(QMainWindow):
             if index==5:
                 action.triggered.connect(lambda checked=False, identity=item.id,pos=menu_pos:self.add_favorite(identity,pos))
             else:
-                action.triggered.connect(lambda checked=False, identity=item.id, pos=menu_pos: self.add_component_from_id(identity, global_pos=pos))
+                action.triggered.connect(lambda checked=False, identity=item.id,pos=menu_pos: self.add_component_from_id(identity,global_pos=pos))
         if index == 3:
             menu.addSeparator()
             menu.addAction(self.custom_action)
 
     def add_component_from_id(self, library_id, name=None, global_pos=None):
+        from app.core.migration import safe_mode
+        if safe_mode(self.project):
+            self._error(self.t("Finish migration review before adding components.",
+                               "Zakończ przegląd migracji przed dodawaniem elementów."))
+            return
         try:
             from app.core.assets import load_assets, with_asset_dependencies
             raw=next((d for d in self.project.custom_components if d["id"]==library_id),None)
@@ -662,6 +675,8 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError, TypeError, OverflowError) as error:
             self._error(str(error))
             return
+        if getattr(self, "simulation_window", None):
+            self.simulation_window.close()
         self.project = candidate
         if self.ai_panel:
             self.ai_panel.new_chat()
@@ -673,7 +688,18 @@ class MainWindow(QMainWindow):
         self._reset_history()
         notice = self.project.metadata.get("migration_notice")
         if notice:
+            notice = self.t("Some wire connections require review.", "Niektóre połączenia wymagają sprawdzenia.")
+        if notice:
             QMessageBox.warning(self, self.t("Check migrated connections", "Sprawdź migrowane połączenia"), notice)
+        if self.project.metadata.get("migration_review") == "true":
+            box = QMessageBox(self)
+            box.setWindowTitle("ElectroSchem")
+            box.setText(self.t("Project opened in safe mode.", "Projekt otwarto w trybie bezpiecznym."))
+            review = box.addButton(self.t("Migration review", "Przegląd migracji"), QMessageBox.ButtonRole.ActionRole)
+            box.addButton(QMessageBox.StandardButton.Close)
+            box.exec()
+            if box.clickedButton() == review:
+                self.review_migration()
 
     def open_default_location(self):
         if self.settings.cloud_default_location == "cloud":
@@ -780,6 +806,8 @@ class MainWindow(QMainWindow):
         self._rebuild_tabs(selected=0)
         self._reset_history()
         notice = self.project.metadata.get("migration_notice")
+        if notice:
+            notice = self.t("Some wire connections require review.", "Niektóre połączenia wymagają sprawdzenia.")
         if notice:
             QMessageBox.warning(self, self.t("Check migrated connections", "Sprawdź migrowane połączenia"), notice)
 
@@ -901,6 +929,8 @@ class MainWindow(QMainWindow):
         return True
 
     def save_project(self):
+        if self.settings.startup_project_mode == "template" and self.settings.startup_project:
+            return self.save_project_as()
         return self.save_project_as() if self.current_file is None else self._write_project(self.current_file)
 
     def save_project_as(self):
@@ -908,7 +938,13 @@ class MainWindow(QMainWindow):
         from app.core.file_names import project_filename
         filename, _ = QFileDialog.getSaveFileName(self, self.t("Save project", "Zapisz projekt"),
                                                   str(Path(file_dialog_directory(self.settings)) / project_filename(self.project.name,"els")), "ElectroSchem (*.els)")
-        return self._write_project(Path(filename).with_suffix(".els")) if filename else False
+        if not filename: return False
+        destination=Path(filename).with_suffix(".els")
+        if (self.settings.startup_project_mode=="template" and self.settings.startup_project
+                and destination.resolve()==Path(self.settings.startup_project).resolve()):
+            self._error(self.t("Choose a different file for the template copy.", "Wybierz inny plik dla kopii szablonu."))
+            return False
+        return self._write_project(destination)
 
     def _sync_positions(self):
         for index in range(self.tabs.count()):
@@ -1201,6 +1237,10 @@ class MainWindow(QMainWindow):
         except (ValueError,OSError) as error: self._error(str(error))
 
     def place_asset(self,definition,global_pos=None):
+        from app.core.migration import safe_mode
+        if safe_mode(self.project):
+            self._error(self.t("Finish migration review first.", "Najpierw zakończ przegląd migracji."))
+            return
         from app.core.assets import instantiate, with_asset_dependencies
         from app.core.models import ComponentInstance
         from app.canvas.component_item import ComponentItem
@@ -1411,6 +1451,10 @@ class MainWindow(QMainWindow):
         panel.update_context_label()
 
     def show_simulation(self):
+        from app.core.migration import safe_mode
+        if safe_mode(self.project):
+            self.review_migration()
+            return
         from app.ui.simulation_window import SimulationWindow
         self._sync_positions()
         window = getattr(self, "simulation_window", None)
@@ -1424,6 +1468,37 @@ class MainWindow(QMainWindow):
         show_window(window,self.settings)
         window.raise_()
         window.activateWindow()
+
+    def review_migration(self):
+        from app.ui.migration_dialog import MigrationDialog
+        from app.core.migration import safe_mode
+        if not safe_mode(self.project):
+            QMessageBox.information(self, "ElectroSchem", self.t("No migration review required.", "Przegląd migracji nie jest wymagany."))
+            return
+        if getattr(self, "_migration_dialog", None) is not None:
+            self._migration_dialog.raise_()
+            return
+        dialog = MigrationDialog(self.project, self)
+        self._migration_dialog = dialog
+        def closed():
+            self._migration_dialog = None
+            self._rebuild_tabs(selected=self.tabs.currentIndex())
+            self.record_history()
+        dialog.finished.connect(closed)
+        dialog.show()
+
+    def highlight_migration(self, sheet_id, component_ids):
+        for index, sheet in enumerate(self.project.sheets):
+            if sheet.id != sheet_id:
+                continue
+            self.tabs.setCurrentIndex(index)
+            view = self.tabs.widget(index)
+            view.scene.clearSelection()
+            for identity, item in view._component_items.items():
+                if identity in component_ids:
+                    item.setSelected(True)
+                    view.ensureVisible(item)
+            break
 
     def open_code(self):
         if self._selected_component is not None:
@@ -1530,7 +1605,7 @@ class MainWindow(QMainWindow):
         def place(item):
             identity = item.data(Qt.ItemDataRole.UserRole)
             dialog.accept()
-            self.add_component_from_id(identity, global_pos=position)
+            self.add_component_from_id(identity)
         query.textChanged.connect(refresh)
         results.itemDoubleClicked.connect(place)
         refresh(""); dialog.resize(460, 500); dialog.exec()

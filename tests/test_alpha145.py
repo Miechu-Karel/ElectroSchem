@@ -30,7 +30,7 @@ class Alpha140A7Tests(unittest.TestCase):
     def test_version_shortcut_labels_and_toolbar_order(self):
         window = MainWindow(AppSettings(), start_setup=False)
         try:
-            self.assertEqual(APP_VERSION, "1.4.0")
+            self.assertEqual(APP_VERSION, "1.5.0")
             self.assertNotIn("Alt+O", window.quick_open_action.text())
             self.assertNotIn("Alt+S", window.quick_save_action.text())
             self.assertEqual(window.quick_open_action.shortcut().toString(), "Alt+O")

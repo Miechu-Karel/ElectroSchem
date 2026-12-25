@@ -75,6 +75,8 @@ def linearize(d, volts, ground, time, dt):
     elif kind == "rgb":
         for channel in ("R", "G", "B"):
             diode(n["A"],n[channel],p["sim_forward_voltage"]) if "A" in n else diode(n[channel],n["K"],p["sim_forward_voltage"])
+    elif kind == "phototransistor":
+        branch(n["C"],n["E"],max(0,min(1,p["sim_light"]))*0.01)
     elif kind in {"npn", "pnp"}:
         c,b,e=n["C"],n["B"],n["E"]
         sign = 1 if kind == "npn" else -1
@@ -137,6 +139,20 @@ def linearize(d, volts, ground, time, dt):
         position=int(p['sim_position'])
         if position==0 and p.get('sim_allow_off','true')=='false': position=1
         for i in range(1, int(p["sim_outputs"])+1): contact(n["COM"], n[str(i)], position == i)
+    elif kind == "dip_switch":
+        mask=int(p.get("sim_mask", 0))
+        bits=sum(1 for pin in p.get("pins", {}) if pin.startswith("IN"))
+        for i in range(1, bits+1):
+            # Give unused OFF contacts a defined high-impedance reference so
+            # an otherwise unconnected DIP channel cannot make MNA singular.
+            branch(n[f"IN{i}"],ground,1e-9)
+            branch(n[f"OUT{i}"],ground,1e-9)
+            contact(n[f"IN{i}"], n[f"OUT{i}"], bool(mask & (1 << (i-1))))
+    elif kind == "bridge_rectifier":
+        # Conventional bridge: both AC terminals feed the positive rail and
+        # the negative rail returns through the opposite pair of diodes.
+        diode(n["~1"],n["+"],.7); diode(n["~2"],n["+"],.7)
+        diode(n["−"],n["~1"],.7); diode(n["−"],n["~2"],.7)
     elif kind in {"meter", "ammeter", "dc_motor", "usb_keyboard"}:
         a,b = (n["VBUS"], n["GND"]) if kind == "usb_keyboard" else d.nodes[:2]
         resistance = .001 if kind == "ammeter" else p["sim_resistance"] if kind == "dc_motor" else 5/p["sim_load_current"] if kind == "usb_keyboard" else 1e12
@@ -152,9 +168,13 @@ def linearize(d, volts, ground, time, dt):
         contact(n["COM"],n["NO"],on)
         trial["on"]=on
     elif kind == "opto":
+        # Reference the phototransistor's otherwise-floating common mode with
+        # negligible leakage; it remains galvanically isolated in the model.
+        branch(n["C"],ground,1e-9); branch(n["E"],ground,1e-9)
         diode(n["A"],n["K"],p["sim_forward_voltage"])
         gain=.1*p["sim_ctr"]
-        desired=max(0,gain*(v(n["A"],n["K"])-p["sim_forward_voltage"]))
+        blocked=str(p.get("sim_beam_blocked","false")).lower()=="true"
+        desired=0 if blocked else max(0,gain*(v(n["A"],n["K"])-p["sim_forward_voltage"]))
         if "B" in n:
             # Exposed base: optical current feeds BE and can be shunted by
             # an external B-E resistor. Optical input remains galvanically isolated.
@@ -209,8 +229,11 @@ def linearize(d, volts, ground, time, dt):
         target=p.get("sim_output_voltage", 3.3 if "1117" in p["name"] else 12 if "7812" in p["name"] else 5)
         vin=v(high,low)
         level=max(0,min(target,vin-p["sim_dropout"]))
-        g=10
-        if 0 < vin-p["sim_dropout"] < target:
+        in_range = p.get("sim_input_min", 0) <= vin <= p.get("sim_input_max", float("inf"))
+        if not in_range:
+            level=0
+        g=10 if in_range else 1e-12
+        if in_range and 0 < vin-p["sim_dropout"] < target:
             output=branch(out,low,g,g*p["sim_dropout"],{high:-g,low:g})
         else: output=branch(out,low,g,-g*level)
         # Prąd wyjścia pobieramy z wejścia (model stabilizatora liniowego).
@@ -277,11 +300,22 @@ def linearize(d, volts, ground, time, dt):
             drive(n["QH′"],low,high,bool(shift&128),enabled)
             trial.update(shift=shift,latch=latch,edge_SRCLK=bit("SRCLK"),edge_RCLK=bit("RCLK"))
     elif kind == "encoder":
-        phase=int(time*p["sim_frequency"]*4)%4
+        phase=int(float(p.get("sim_position",0)))%4
         a,b=((False,False),(True,False),(True,True),(False,True))[phase]
-        contact(n["A"],n["C"],a)
-        contact(n["B"],n["C"],b)
-        contact(n["SW1"],n["SW2"],d.closed)
+        contact(n["A"],n.get("COM",n.get("C")),a)
+        contact(n["B"],n.get("COM",n.get("C")),b)
+        contact(n["SW-SIG"],n["SW-GND"],d.closed)
+    elif kind == "transformer":
+        # Coupled conductance stamps approximate an ideal transformer while
+        # preserving power: Vsec = ratio*Vpri and Ipri = -ratio*Isec.
+        ratio=max(.001,min(100,float(p.get("sim_ratio",1))))
+        coupling=100.0
+        pri_a,pri_b,sec_a,sec_b=(n[k] for k in ("PRI1","PRI2","SEC1","SEC2"))
+        # A tiny reference leakage defines the secondary common-mode voltage
+        # for the nodal solver without making the windings electrically join.
+        branch(sec_a,ground,1e-9); branch(sec_b,ground,1e-9)
+        branch(pri_a,pri_b,coupling*ratio*ratio,controls={sec_a:-coupling*ratio,sec_b:coupling*ratio})
+        branch(sec_a,sec_b,coupling,controls={pri_a:-coupling*ratio,pri_b:coupling*ratio})
     elif kind in {"adc_spi","digital_pot"}:
         low=n["DGND" if kind=="adc_spi" else "VSS"]
         high=n["VDD"]
@@ -389,7 +423,9 @@ def linearize(d, volts, ground, time, dt):
         elif "LM2596" in name or "Step-Down" in name: target=min(target,max(0,vin))
         elif vin>0: target=max(target,vin)
         else: target=0
-        g=10 if vin>1 else 1e-12
+        if not p.get("sim_input_min", 0) <= vin <= p.get("sim_input_max", float("inf")):
+            target=0
+        g=10 if vin>1 and p.get("sim_input_min", 0) <= vin <= p.get("sim_input_max", float("inf")) else 1e-12
         output=branch(out,return_pin,g,-g*target)
         # Zachowujemy moc wejściową w punkcie pracy. Pochodne są po
         # napięciu wyjścia, wejścia i prądzie obciążenia (Jacobian Newtona).
@@ -458,6 +494,11 @@ def linearize(d, volts, ground, time, dt):
                 end=start+2*p["sim_distance"]/343
             drive(n["ECHO"],low,high,start<=time<end,enabled)
             trial.update(echo_start=start,echo_end=end,triggered=triggered)
+    elif kind == "i2c_motion_sensor":
+        low,high=n["GND"],n["VCC"]
+        resistor(high,low,max(.001,p["sim_nominal_voltage"]/max(p["sim_load_current"],1e-9)))
+        inputs([n["SDA"],n["SCL"]],low)
+        trial["powered"]=v(high,low)>2
     elif kind == "stepper_motor":
         for i,(a,b) in enumerate(((n["A+"],n["A−"]),(n["B+"],n["B−"]))):
             impedance=p["sim_resistance"]+p["sim_inductance"]/dt
@@ -491,7 +532,7 @@ def finish(d, branches, trial, volts, result, dt, translate):
     currents=[b.current(volts) for b in branches]
     result.currents[cid]=currents[0] if currents else 0
     fault=""
-    if kind in {"meter", "ammeter", "dc_motor", "usb_keyboard", "multi_switch"}:
+    if kind in {"meter", "ammeter", "dc_motor", "usb_keyboard", "multi_switch", "dip_switch"}:
         a,b = (p["pins"]["VBUS"], p["pins"]["GND"]) if kind == "usb_keyboard" else d.nodes[:2]
         voltage = volts.get(a,0)-volts.get(b,0)
         if kind == "ammeter": result.readings[cid] = f"{currents[0]:.6g} A"
@@ -501,6 +542,9 @@ def finish(d, branches, trial, volts, result, dt, translate):
                 fault=translate("Motor overloaded", "Przeciążenie silnika")
         elif kind == "usb_keyboard": result.readings[cid] = translate("Powered", "Zasilana") if voltage>4 else translate("No power", "Brak zasilania")
         elif kind == "multi_switch": result.readings[cid] = "COM → "+str(1 if int(p['sim_position'])==0 and p.get('sim_allow_off','true')=='false' else p['sim_position'])
+        elif kind == "dip_switch":
+            bits=sum(1 for pin in p.get("pins", {}) if pin.startswith("IN"))
+            result.readings[cid] = "DIP: "+format(int(p.get("sim_mask", 0)), f"0{bits}b")
         else: result.readings[cid] = f"{voltage:.6g} V"
     if kind in {"npn","pnp","nmos","pmos"} and abs(currents[0])>p["sim_max_current"]:
         fault=translate("Transistor current limit exceeded", "Przekroczony limit prądu tranzystora")
@@ -557,6 +601,8 @@ def finish(d, branches, trial, volts, result, dt, translate):
     if kind == "servo":
         unit="speed" if "EF90D" in p["name"] else "°"
         result.readings[cid]=f"{trial.get('command',0):.4g} {unit}" if trial["powered"] else translate("Unpowered","Brak zasilania")
+    if kind == "i2c_motion_sensor":
+        result.readings[cid]="I2C: "+("ready" if trial.get("powered") else "unpowered")
     if kind in {"relay","relay_module"}:
         result.readings[cid]=" / ".join(f"{key}: {'ON' if value else 'OFF'}" for key,value in trial.items() if key.startswith("on"))
     if kind == "regulator" and abs(currents[0])>p["sim_max_current"]:

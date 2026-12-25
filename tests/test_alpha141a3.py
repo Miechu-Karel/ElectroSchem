@@ -17,7 +17,7 @@ APP = QApplication.instance() or QApplication([])
 
 class Alpha141A4Tests(unittest.TestCase):
     def test_version_is_alpha7(self):
-        self.assertEqual(APP_VERSION, "1.4.0")
+        self.assertEqual(APP_VERSION, "1.5.0")
 
     def test_rfid_chip_is_in_highlighted_area_left_of_labels(self):
         definition = next(item for item in BUILT_IN_ITEMS if item.name == "Karta RFID")

@@ -8,7 +8,8 @@ class ManualDialog(QDialog):
         super().__init__(parent)
         pl=language=="pl"
         def t(en,polish): return polish if pl else en
-        self.setWindowTitle(t("ElectroSchem 1.4.0 Usage Instructions","ElectroSchem 1.4.0 — Instrukcja obsługi")); self.resize(760,640)
+        from app.ui.main_window import APP_VERSION
+        self.setWindowTitle(t(f"ElectroSchem {APP_VERSION} Usage Instructions",f"ElectroSchem {APP_VERSION} — Instrukcja obsługi")); self.resize(760,640)
         layout=QVBoxLayout(self); self.browser=QTextBrowser()
         shortcuts=[
             ("S","Select","Zaznaczanie"),("D","Draw wire","Rysuj połączenia"),
