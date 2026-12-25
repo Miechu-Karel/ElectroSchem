@@ -4,6 +4,7 @@ Reset nie cofa edycji schematu. Odświeżenie pobiera nową kopię dokumentu.
 Krótkie porcje obliczeń ograniczają blokowanie pętli zdarzeń Qt.
 """
 from copy import deepcopy
+import math
 from math import floor, hypot
 from pathlib import Path
 from time import perf_counter, perf_counter_ns
@@ -24,6 +25,12 @@ class SandboxView(QGraphicsView):
     fault_flash = 0.0
 
     def keyPressEvent(self,event):
+        window=getattr(self,"simulation_window",None)
+        target=getattr(window,"motion_target",None) if window else None
+        if target and target.motion_mode and event.key() in (Qt.Key.Key_X,Qt.Key.Key_Y,Qt.Key.Key_Z):
+            target.select_motion_axis(chr(event.key()).lower()); event.accept(); return
+        if target and event.key()==Qt.Key.Key_E:
+            target.activate_motion(); event.accept(); return
         if event.key()==Qt.Key.Key_S and event.modifiers()==Qt.KeyboardModifier.ShiftModifier:
             self._show_hidden_wires=True; self.viewport().update(); event.accept(); return
         if event.key()==Qt.Key.Key_E and not event.modifiers():
@@ -41,6 +48,13 @@ class SandboxView(QGraphicsView):
                         self._action_target=item
                         return
         super().keyPressEvent(event)
+
+    def mouseMoveEvent(self,event):
+        window=getattr(self,"simulation_window",None)
+        target=getattr(window,"motion_target",None) if window else None
+        if target and target.motion_mode:
+            target.apply_motion_scene(self.mapToScene(event.position().toPoint()))
+        super().mouseMoveEvent(event)
 
     def keyReleaseEvent(self,event):
         if event.key() in (Qt.Key.Key_S,Qt.Key.Key_Shift) and not event.isAutoRepeat(): self._show_hidden_wires=False; self.viewport().update()
@@ -88,27 +102,52 @@ class LiveSymbol(ComponentItem):
     display_state=None
     camera_frame=None
 
+    def itemChange(self, change, value):
+        if (change == QGraphicsItem.GraphicsItemChange.ItemPositionChange
+                and getattr(self,"sensor_prop",False) and self.definition.name == "Magnes"):
+            return value
+        return super().itemChange(change,value)
+
+    def overlay_rect(self,width,height):
+        r=self._hit_rect; gap=12
+        position=self.component.properties.get("sim_panel_position",getattr(self,"overlay_position","above"))
+        if position=="below": return QRectF(r.center().x()-width/2,r.bottom()+gap,width,height)
+        if position=="left": return QRectF(r.left()-width-gap,r.center().y()-height/2,width,height)
+        if position=="right": return QRectF(r.right()+gap,r.center().y()-height/2,width,height)
+        return QRectF(r.center().x()-width/2,r.top()-height-gap,width,height)
+
     def lcd_rect(self):
-        r=self._hit_rect
-        return QRectF(r.center().x()-160,r.top()-112,320,100)
+        return self.overlay_rect(320,100)
 
     def boundingRect(self):
         rect=super().boundingRect()
         if self.definition.symbol == "meter":
             rect=rect.united(QRectF(-72,-41,144,20))
-        if self.definition.name=="Oscyloskop": rect=rect.united(self.scope_rect())
+        if self.definition.name=="Oscyloskop": rect=rect.united(self._rotated_panel_bounds(self.scope_rect()))
         if getattr(self,"is_lcd",False):
-            rect=rect.united(self.lcd_rect().adjusted(-6,-6,6,6))
+            panel=self.lcd_rect().adjusted(-6,-6,6,6)
+            rect=rect.united(self._rotated_panel_bounds(panel))
         if getattr(self,"display_profile",None):
             from app.ui.display_preview import preview_rect
-            rect=rect.united(preview_rect(self).adjusted(-6,-6,6,6))
+            rect=rect.united(self._rotated_panel_bounds(preview_rect(self).adjusted(-6,-6,6,6)))
         return rect
+
+    def _rotated_panel_bounds(self, rect):
+        from PySide6.QtGui import QTransform
+        centre=rect.center()
+        transform=QTransform().translate(centre.x(),centre.y()).rotate(
+            int(self.component.properties.get("sim_panel_rotation","0"))).translate(-centre.x(),-centre.y())
+        return transform.mapRect(rect)
 
     def paint(self,painter,option,widget=None):
         super().paint(painter,option,widget)
         if self.definition.name=="Oscyloskop":
             from app.ui.instrument_graphics import draw_waveform
-            draw_waveform(painter,self.scope_rect(),getattr(self,"scope_samples",()),getattr(self,'scope_bounds',(-10,10)),getattr(self,'scope_duration',.08),getattr(self,'scope_autoscale',False),getattr(self,'scope_cursor_fraction',None))
+            panel=self.scope_rect()
+            painter.save()
+            painter.translate(panel.center()); painter.rotate(int(self.component.properties.get("sim_panel_rotation","0"))); painter.translate(-panel.center())
+            draw_waveform(painter,panel,getattr(self,"scope_samples",()),getattr(self,'scope_bounds',(-10,10)),getattr(self,'scope_duration',.08),getattr(self,'scope_autoscale',False),getattr(self,'scope_cursor_fraction',None))
+            painter.restore()
         if self.definition.symbol == "meter" and getattr(self,"meter_reading",""):
             painter.save(); font=QFont("Arial"); font.setPixelSize(9); painter.setFont(font)
             painter.setPen(QColor("#c6d5df")); painter.drawText(QRectF(-70,-39,140,16),Qt.AlignmentFlag.AlignCenter,self.meter_reading)
@@ -116,12 +155,17 @@ class LiveSymbol(ComponentItem):
         state=self.display_state
         if self.display_profile:
             from app.ui.display_preview import paint_preview
+            painter.save()
+            centre=self.overlay_rect(self.display_profile.panel_width,self.display_profile.panel_height).center()
+            painter.translate(centre); painter.rotate(int(self.component.properties.get("sim_panel_rotation","0"))); painter.translate(-centre)
             paint_preview(self,painter)
+            painter.restore()
             return
         if self.is_lcd:
             state=state or {"cells":" "*32,"backlight":False}
             panel=self.lcd_rect()
             painter.save()
+            painter.translate(panel.center()); painter.rotate(int(self.component.properties.get("sim_panel_rotation","0"))); painter.translate(-panel.center())
             painter.setPen(QPen(QColor("#527567"),2))
             painter.setBrush(QColor("#183d32")); painter.drawRoundedRect(panel,4,4)
             body=panel.adjusted(12,12,-12,-12)
@@ -170,27 +214,40 @@ class LiveSymbol(ComponentItem):
         self.motion = motion
         self.console = console
         self.held = held
+        self.motion_sensor=bool(model and model.kind=="i2c_motion_sensor")
+        self.motion_mode=False; self.motion_axis=None; self._motion_point=None
         self.scope_dimensions=(480,260)
         self.scope_cursor_fraction=None
         self._scope_dragging=False
         self.rfid = self.definition.name == "Karta RFID"
         self.match = self.definition.name == "Zapałka"
         self.remote = self.definition.name == "Pilot IR"
-        self.sensor_prop = self.definition.name in {"Cel ultradźwiękowy", "Osoba", "Pilot IR"}
+        self.sensor_prop = self.definition.name in {"Cel ultradźwiękowy", "Osoba", "Pilot IR", "Magnes"}
+        self.slotted_opto=self.definition.name=="Transoptor szczelinowy"
+        self._beam_blocked=False
         if self.rfid or self.match or self.sensor_prop:
             self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, True)
             self.setCursor(Qt.CursorShape.OpenHandCursor); self.setZValue(15)
             prefix="rfid:" if self.rfid else "match-move:" if self.match else "sensor-prop-move:"
             self.on_position_changed = lambda: self.console(prefix+self.component.id) if self.console else None
         self.is_pir = "PIR" in self.definition.name
-        self.setAcceptHoverEvents(self.is_pir)
+        self.setAcceptHoverEvents(self.is_pir or self.motion_sensor or self.slotted_opto)
         if self.definition.symbol == "logic_output": self.logic_label = "0"
         elif self.definition.symbol == "logic_input":
             self.logic_label = "1" if self.component.properties.get("sim_closed") == "true" else "0"
 
     def mousePressEvent(self, event):
+        if event.button()==Qt.MouseButton.LeftButton:
+            self._magnet_perpendicular=0.0
+            self._magnet_withdrawn=False
+            window=getattr(self.scene(),"simulation_window",None)
+            if window and self.sensor_prop and self.definition.name=="Magnes":
+                self._capture_magnet(window)
         model=behavior_for(self.definition)
         if event.button()==Qt.MouseButton.LeftButton: self.setFocus(Qt.FocusReason.MouseFocusReason)
+        if event.button()==Qt.MouseButton.LeftButton and self.motion_sensor:
+            if self.console: self.console("motion-select:"+self.component.id)
+            self._motion_point=QPointF(event.scenePos()); event.accept(); return
         if (event.button()==Qt.MouseButton.LeftButton and self.definition.name=="Oscyloskop"
                 and self._scope_plot_rect().contains(event.pos())):
             self._scope_dragging=True; self._update_scope_cursor(event.pos()); event.accept(); return
@@ -206,16 +263,26 @@ class LiveSymbol(ComponentItem):
             super().mousePressEvent(event); return
         if event.button() == Qt.MouseButton.LeftButton and self.definition.symbol=="meter" and self.console:
             self.console(self.component.id); event.accept(); return
+        if event.button()==Qt.MouseButton.LeftButton and model and model.kind=="dip_switch":
+            bits=max(1,len(self.definition.pins)//2)
+            body=QRectF(-20,min(pin.y for pin in self.definition.pins)-10,40,bits*20)
+            if body.contains(event.pos()):
+                step=body.height()/max(1,bits)
+                centres=[body.top()+step*(i+.5) for i in range(bits)]
+                index=min(range(bits),key=lambda i:abs(event.pos().y()-centres[i]))
+                self.toggle(self.component.id,index)
+                event.accept(); return
+            event.accept(); return
         if self.is_pir:
             event.accept(); return
-        if event.button() == Qt.MouseButton.LeftButton and model and model.kind in {"switch","tactile","spdt","multi_switch","encoder","digital_sensor","logic_input","joystick","ir_receiver"}:
+        if event.button() == Qt.MouseButton.LeftButton and model and model.kind in {"switch","tactile","spdt","multi_switch","dip_switch","encoder","digital_sensor","logic_input","joystick","ir_receiver"}:
             self.toggle(self.component.id)
             event.accept()
         else: super().mousePressEvent(event)
 
     def scope_rect(self):
         width,height=getattr(self,'scope_dimensions',(480,260))
-        return QRectF(-width/2,-45-height,width,height)
+        return self.overlay_rect(width,height)
 
     def _scope_plot_rect(self):
         return self.scope_rect().adjusted(56,22,-12,-24)
@@ -228,12 +295,50 @@ class LiveSymbol(ComponentItem):
             self.scope_cursor_fraction=(point.x()-plot.left())/max(1.,plot.width())
         self.update()
 
+    def _capture_magnet(self,window):
+        locks=window._magnet_coil_locks
+        if self.component.id in locks or getattr(self,"_magnet_withdrawn",False): return
+        for coil in window.symbols.values():
+            if coil.definition.symbol!="magnet_coil": continue
+            local=coil.mapFromScene(self.scenePos())
+            if abs(local.x())<=100 and abs(local.y())<=35:
+                locks[self.component.id]=coil.component.id
+                self.setPos(coil.mapToScene(QPointF(local.x(),0)))
+                break
+
     def mouseMoveEvent(self,event):
+        if self.sensor_prop and self.definition.name == "Magnes":
+            window=getattr(self.scene(),"simulation_window",None)
+            if window and event.buttons() & Qt.MouseButton.LeftButton:
+                delta=event.scenePos()-event.lastScenePos()
+                if self.component.id not in window._magnet_coil_locks:
+                    self.setPos(self.scenePos()+delta)
+                    self._capture_magnet(window)
+                    event.accept(); return
+            lock=getattr(window,"_magnet_coil_locks",{}).get(self.component.id) if window else None
+            coil=window.symbols.get(lock) if lock else None
+            if coil and event.buttons() & Qt.MouseButton.LeftButton:
+                delta=event.scenePos()-event.lastScenePos()
+                local=coil.mapFromScene(self.scenePos()+delta)
+                previous=coil.mapFromScene(event.lastScenePos())
+                current=coil.mapFromScene(event.scenePos())
+                self._magnet_perpendicular=getattr(self,"_magnet_perpendicular",0.0)+current.y()-previous.y()
+                if abs(self._magnet_perpendicular)>=140:
+                    window._magnet_coil_locks.pop(self.component.id,None)
+                    self._magnet_withdrawn=True
+                    self.setPos(coil.mapToScene(QPointF(max(-100,min(100,local.x())),self._magnet_perpendicular)))
+                else:
+                    self.setPos(coil.mapToScene(QPointF(max(-100,min(100,local.x())),0)))
+                event.accept(); return
         if self._scope_dragging:
             self._update_scope_cursor(event.pos()); event.accept(); return
         super().mouseMoveEvent(event)
 
     def keyPressEvent(self,event):
+        if self.motion_sensor and event.key()==Qt.Key.Key_E:
+            self.activate_motion(); event.accept(); return
+        if self.motion_sensor and self.motion_mode and event.key() in (Qt.Key.Key_X,Qt.Key.Key_Y,Qt.Key.Key_Z):
+            self.select_motion_axis(chr(event.key()).lower()); event.accept(); return
         if event.key()==Qt.Key.Key_E and not event.modifiers():
             model=behavior_for(self.definition)
             if "Raspberry Pi" in self.definition.name and "Pico" not in self.definition.name and self.console:
@@ -260,9 +365,53 @@ class LiveSymbol(ComponentItem):
     def hoverMoveEvent(self, event):
         if self.is_pir and self.motion and event.pos() != event.lastPos():
             self.motion(self.component.id)
+        if self.slotted_opto:
+            blocked=QRectF(-10,-12,20,24).contains(event.pos())
+            if blocked!=self._beam_blocked:
+                self._beam_blocked=blocked
+                if self.held: self.held(self.component.id,"sim_beam_blocked",blocked)
         super().hoverMoveEvent(event)
 
+    def hoverLeaveEvent(self,event):
+        if self.slotted_opto and self._beam_blocked:
+            self._beam_blocked=False
+            if self.held: self.held(self.component.id,"sim_beam_blocked",False)
+        super().hoverLeaveEvent(event)
+
+    def activate_motion(self):
+        self.motion_mode=True; self.motion_axis=None; self._motion_point=None
+        if self.console: self.console("motion-mode:"+self.component.id)
+
+    def select_motion_axis(self,axis):
+        self.motion_axis=axis.lower(); self._motion_point=None
+        if self.console: self.console("motion-axis:"+self.component.id+":"+self.motion_axis)
+
+    def apply_motion_scene(self,point):
+        if not self.motion_mode or self.motion_axis not in {"x","y","z"}: return
+        point=QPointF(point)
+        previous=self._motion_point; self._motion_point=point
+        if previous is None: return
+        window=getattr(self.held,"__self__",None)
+        circuit=getattr(window,"circuit",None)
+        device=next((d for d in circuit.devices if d.component.id==self.component.id),None) if circuit else None
+        if device is None: return
+        key="sim_"+self.motion_axis
+        current=float(device.parameters.get(key,0))
+        if "sim_g"+self.motion_axis in device.parameters:
+            centre=QPointF(self.component.x,self.component.y)
+            a=previous-centre; b=point-centre
+            if min(a.manhattanLength(),b.manhattanLength())<2: return
+            delta=math.degrees(math.atan2(a.x()*b.y()-a.y()*b.x(),a.x()*b.x()+a.y()*b.y()))
+            value=max(-2000,min(2000,current+delta*4))
+        else:
+            value=max(-2,min(2,current+(previous.y()-point.y())*.01))
+        if self.held: self.held(self.component.id,key,value)
+
     def mouseReleaseEvent(self, event):
+        if self.sensor_prop and self.definition.name == "Magnes":
+            super().mouseReleaseEvent(event)
+            if self.console: self.console("sensor-prop:"+self.component.id)
+            return
         if self._scope_dragging and event.button()==Qt.MouseButton.LeftButton:
             self._update_scope_cursor(event.pos()); self._scope_dragging=False; event.accept(); return
         model = behavior_for(self.definition)
@@ -297,6 +446,8 @@ class SimulationWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.editor, self.pl = editor, editor.settings.language == "pl"
         self.circuit = None
+        self.motion_target=None
+        self.overlay_position="above"
         self.runners, self.pending = {}, set()
         self.initializing = False
         from app.ui.main_window import APP_VERSION
@@ -333,14 +484,15 @@ class SimulationWindow(QWidget):
         layout.addLayout(bar)
         self.examples = QComboBox()
         self.examples.addItem(self.t("Examples (sandbox only — project is unchanged)", "Przykłady (tylko sandbox — projekt bez zmian)"), "")
-        for key,en,pl in (("led","5 V + switch + LED","5 V + łącznik + LED"),("ac","AC + incandescent lamp","AC + żarówka"),("capacitor","Capacitor overvoltage fault","Awaria: przepięcie kondensatora")):
+        for key,en,pl in (("led","5 V + switch + LED","5 V + łącznik + LED"),):
             self.examples.addItem(self.t(en,pl),key)
         self.examples.addItem(self.t("+5 V rail + GND + LED", "Szyna +5 V + GND + LED"),"rails")
         self.examples.addItem(self.t("USB-C powered LED", "LED zasilany z USB C"),"usb_c_led")
-        for key,en,pl in (("fault_led","Failure: LED overcurrent","Awaria: przepalenie LED"),("fault_resistor","Failure: resistor overload","Awaria: zapłon rezystora"),("fault_gpio","Failure: GPIO overvoltage","Awaria: uszkodzenie GPIO")):
-            self.examples.addItem(self.t(en,pl),key)
         self.examples.addItem(self.t("PN2222 switches an LED", "PN2222 steruje diodą LED"),"transistor")
         for key,en,pl in (("meter_ac","Measurements: AC RMS and oscilloscope","Pomiary: AC RMS i oscyloskop"),("meter_ohm","Measurements: resistance and continuity","Pomiary: opór i ciągłość"),("pi_blink","Raspberry Pi: blinking LED with Python","Raspberry Pi: miganie LED z Pythonem")):
+            self.examples.addItem(self.t(en,pl),key)
+        self.examples.addItem(self.t("AC + incandescent lamp", "AC + żarówka"),"ac")
+        for key,en,pl in (("capacitor","Capacitor overvoltage fault","Awaria: przepięcie kondensatora"),("fault_led","Failure: LED overcurrent","Awaria: przepalenie LED"),("fault_resistor","Failure: resistor overload","Awaria: zapłon rezystora"),("fault_gpio","Failure: GPIO overvoltage","Awaria: uszkodzenie GPIO")):
             self.examples.addItem(self.t(en,pl),key)
         self.examples.activated.connect(self.load_example)
         layout.addWidget(self.examples)
@@ -367,8 +519,8 @@ class SimulationWindow(QWidget):
             button.setToolTip(button.text()); button.setText(""); button.setFixedSize(44,44)
             button.setIconSize(__import__("PySide6.QtCore",fromlist=["QSize"]).QSize(28,28))
         tools.addStretch()
-        note = QLabel(self.t("Wire colours show voltage. Click switches, turn potentiometer dials and hold keypad keys. Drag RFID cards to readers; light a match for a flame sensor, move a target for HC-SR04 or a person near PIR, and click an IR remote near its receiver. Sensor sliders set other external stimuli. Model details are in the Functionality database tab.",
-            "Kolor przewodów pokazuje napięcie. Klikaj przełączniki, obracaj pokrętła potencjometrów i przytrzymuj klawisze klawiatur. Karty RFID przeciągaj do czytników; zapałką pobudź czujnik płomienia, celem ustaw odległość HC-SR04, a osobą czujnik PIR. Pilot IR kliknięty przy odbiorniku wysyła krótki impuls. Suwaki ustawiają pozostałe bodźce czujników. Opisy modeli są w zakładce Baza funkcjonalności."))
+        note = QLabel(self.t("Wire colours show voltage. Click switches, turn potentiometer dials and hold keypad keys. For motion sensors click the part, press E, choose X/Y/Z, then move the mouse. Drag RFID cards or the magnet to a sensor; light a match for the flame sensor, move a target for HC-SR04 or a person near PIR, and click an IR remote near its receiver. The Panel position selector moves device controls and display previews around their component.",
+            "Kolor przewodów pokazuje napięcie. Klikaj przełączniki, obracaj pokrętła potencjometrów i przytrzymuj klawisze klawiatur. Dla czujnika ruchu kliknij element, naciśnij E, wybierz X/Y/Z i poruszaj myszą. Karty RFID i magnes przeciągaj do czujników; zapałką pobudź czujnik płomienia, celem ustaw odległość HC-SR04, a osobą czujnik PIR. Pilot IR kliknięty przy odbiorniku wysyła krótki impuls. Selektor położenia panelu przesuwa kontrolki i podglądy wokół elementów."))
         note.setWordWrap(True)
         layout.addWidget(note)
         self.scope_controls=None; self.scope_panels={}
@@ -377,6 +529,7 @@ class SimulationWindow(QWidget):
         layout.addWidget(self.tabs)
         splitter = QSplitter(Qt.Orientation.Vertical)
         self.scene = QGraphicsScene(self)
+        self.scene.simulation_window=self
         self.view = SandboxView(self.scene)
         self.view.simulation_window=self
         self.view.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -539,6 +692,7 @@ class SimulationWindow(QWidget):
     def reset(self):
         self._last_cable_circuit=None
         self.view._action_target=None
+        self.motion_target=None
         if getattr(self,"measurement_panel",None):
             self.measurement_panel.close(); self.measurement_panel.deleteLater(); self.measurement_panel=None
         self.pause()
@@ -567,11 +721,15 @@ class SimulationWindow(QWidget):
         self.reported_warnings = set()
         self.clock.setText("t = 0 s")
         self.scene.clear()
+        self.panel_target=None
+        self._magnet_coil_locks={}
+        self._magnet_last_positions={}
         self.symbols, self.wires, self.glows, self.fault_marks = {}, {}, {}, {}
         self.scopes={}
         from collections import deque
         self.voltage_history=deque(maxlen=1000)
         self.controls={}
+        self._magnet_last_positions={}
         for console in getattr(self, "pi_consoles", {}).values(): console.close(); console.deleteLater()
         self.pi_consoles = {}
         self.input_generation = getattr(self, "input_generation", 0) + 1
@@ -588,6 +746,8 @@ class SimulationWindow(QWidget):
             self.comments[annotation.id] = item
         for c in self.sheet.components:
             item = LiveSymbol(c, language="pl" if self.pl else "en", standard=self.sheet.standard, custom_components=self.custom, toggle=self.toggle, motion=lambda cid: self.pulse_input(cid, "sim_active", "true", "false", 500), console=self.toggle_console, held=self.set_simulation_input)
+            item.ink_color="#496e7d"
+            item.overlay_position=self.overlay_position
             self.scene.addItem(item)
             self.symbols[c.id] = item
             if item.definition.name=="Oscyloskop":
@@ -620,7 +780,7 @@ class SimulationWindow(QWidget):
             self.voltage_history=deque(maxlen=max(100,min(5000,200000//max(1,self.circuit.netlist.count))))
             from app.ui.simulation_controls import add_control
             for device in self.circuit.devices:
-                if device.kind in {"potentiometer","variable_resistor","keypad","joystick","usb_keyboard",'lab_source','ldr','analog_sensor','ultrasonic'} or device.parameters.get("solar"):
+                if device.kind in {"potentiometer","variable_resistor","keypad","joystick","encoder","usb_keyboard",'lab_source','ldr','analog_sensor','ultrasonic'} or device.parameters.get("solar"):
                     self.controls[device.component.id]=add_control(self,device,self.symbols[device.component.id])
             self._interactive_base_distances={d.component.id:float(d.parameters["sim_distance"]) for d in self.circuit.devices if d.kind=="ultrasonic"}
             self._interactive_base_flame_signals={d.component.id:float(d.parameters["sim_signal"]) for d in self.circuit.devices if d.kind=="analog_sensor" and d.component.library_id and "Czujnik Płomienia" in d.parameters.get("name","")}
@@ -641,7 +801,9 @@ class SimulationWindow(QWidget):
         for cid,item in self.scopes.items():
             panel=ScopeControls(self,cid); panel.refresh(); apply_theme(panel,self.editor.settings)
             proxy=QGraphicsProxyWidget(item); proxy.setWidget(panel)
-            rect=item.scope_rect(); proxy.setPos(rect.right()+12,rect.top())
+            from app.ui.simulation_controls import position_control
+            panel.graphics_proxy=proxy
+            position_control(item,panel,"right")
             self.scope_panels[cid]=panel
         self.scope_controls=next(iter(self.scope_panels.values()),None)
         self.step_button.setEnabled(self.circuit is not None)
@@ -720,7 +882,7 @@ class SimulationWindow(QWidget):
         for item in items:
             if item in self.symbols.values(): item.camera_frame=None if frame.isNull() else frame; item.update()
 
-    def toggle(self, cid):
+    def toggle(self, cid, dip_index=None):
         if not self.circuit or self.circuit.result.faults: return
         item = self.symbols.get(cid)
         if item and item.definition.name == "Pilot IR":
@@ -763,6 +925,14 @@ class SimulationWindow(QWidget):
                     self.symbols[cid].update()
                     if not self.timer.isActive(): self.single_step()
                     return
+                if d.kind == "dip_switch":
+                    bits=sum(1 for pin in d.parameters.get("pins",{}) if pin.startswith("IN"))
+                    mask=int(d.parameters.get("sim_mask",0))
+                    d.parameters["sim_mask"]=(mask^(1<<dip_index)) if dip_index is not None else (mask+1)%(1 << bits)
+                    self.symbols[cid].component.properties["sim_mask"]=str(d.parameters["sim_mask"])
+                    self.symbols[cid].update()
+                    if not self.timer.isActive(): self.single_step()
+                    return
                 if d.kind in {"switch","tactile","spdt","encoder","joystick","ir_receiver"}:
                     d.closed = not d.closed
                     self.symbols[cid].component.properties["sim_closed"] = "true" if d.closed else "false"
@@ -801,6 +971,16 @@ class SimulationWindow(QWidget):
             self.adjust_time_step()
         elif device.kind=="potentiometer" and key=="sim_position":
             device.parameters[key]=max(0,min(1,float(value)))
+        elif device.kind=="encoder" and key=="sim_position":
+            device.parameters[key]=max(0,min(1000,float(value)))
+        elif device.kind=="encoder" and key=="sim_closed":
+            device.closed=bool(value)
+            self.symbols[cid].component.properties[key]="true" if value else "false"
+            self.symbols[cid].update()
+        elif device.kind=="opto" and key=="sim_beam_blocked":
+            device.parameters[key]="true" if value else "false"
+            self.symbols[cid].component.properties[key]=device.parameters[key]
+            self.symbols[cid].update()
         elif device.kind=="variable_resistor" and key=="sim_position":
             device.parameters[key]=max(0,min(1,float(value)))
         elif device.kind == "ldr" and key == "sim_light":
@@ -812,6 +992,9 @@ class SimulationWindow(QWidget):
                 self.update_interactive_inputs(recalculate=False)
         elif device.kind == "ultrasonic" and key == "sim_distance":
             device.parameters[key] = max(.02, min(4, float(value)))
+        elif device.kind=="i2c_motion_sensor" and key in {"sim_x","sim_y","sim_z","sim_gx","sim_gy","sim_gz"}:
+            limit=2000 if key.startswith("sim_g") else 2
+            device.parameters[key]=max(-limit,min(limit,float(value)))
         elif device.kind == "joystick" and key in {"sim_x", "sim_y"}:
             device.parameters[key] = max(0, min(1, float(value)))
         elif device.kind in {"tactile", "joystick"} and key == "sim_closed":
@@ -841,6 +1024,17 @@ class SimulationWindow(QWidget):
         QTimer.singleShot(milliseconds, release)
 
     def toggle_console(self, cid):
+        if cid.startswith("motion-select:"):
+            identity=cid.split(":",1)[1]
+            self.motion_target=self.symbols.get(identity)
+            if self.motion_target:
+                self.log.appendPlainText(self.motion_target.component.reference+": "+self.t("Press E, then X/Y/Z and move the mouse.","Naciśnij E, następnie X/Y/Z i poruszaj myszą."))
+            return
+        if cid.startswith("motion-mode:"):
+            self.log.appendPlainText(self.t("Motion input active; choose X, Y or Z.","Aktywny pomiar ruchu; wybierz X, Y lub Z.")); return
+        if cid.startswith("motion-axis:"):
+            axis=cid.rsplit(":",1)[-1].upper()
+            self.log.appendPlainText(self.t("Selected axis: ","Wybrana oś: ")+axis); return
         if cid.startswith("rfid:"):
             self.update_rfid(); return
         if cid.startswith("match-move:"):
@@ -848,9 +1042,23 @@ class SimulationWindow(QWidget):
         if cid.startswith("match:"):
             self.update_interactive_inputs(); return
         if cid.startswith("sensor-prop-move:"):
-            self.update_interactive_inputs(recalculate=False); return
+            self.update_interactive_inputs(recalculate=False)
+            item=self.symbols.get(cid.split(":",1)[1])
+            if item and item.definition.name=="Magnes":
+                self._schedule_induction_end()
+                if self.circuit and not self.timer.isActive() and not self.circuit.result.faults:
+                    self.single_step()
+            return
         if cid.startswith("sensor-prop:"):
-            self.update_interactive_inputs(); return
+            identity=cid.split(":",1)[1]
+            magnet=self.symbols.get(identity)
+            if magnet and magnet.definition.name=="Magnes" and not getattr(magnet,"_magnet_withdrawn",False):
+                magnet._capture_magnet(self)
+            if magnet and magnet.definition.name=="Magnes":
+                self._schedule_induction_end()
+            else:
+                self.update_interactive_inputs()
+            return
         console = self.pi_consoles.get(cid)
         if console is None:
             from app.ui.python_console import PythonConsole
@@ -893,17 +1101,58 @@ class SimulationWindow(QWidget):
         for item in cards:
             item.ink_color="#67dca0" if item in presented else "#c6d5df"; item.update()
 
+    def _schedule_induction_end(self):
+        generation=getattr(self,"_induction_generation",0)+1
+        self._induction_generation=generation
+        circuit=self.circuit
+        def finish():
+            if self.circuit is not circuit or self._induction_generation!=generation or not circuit:
+                return
+            for device in circuit.devices:
+                item=self.symbols.get(device.component.id)
+                if device.kind=="inductor" and item and item.definition.symbol=="magnet_coil":
+                    device.parameters["sim_induced_voltage"]=0.0
+            if not self.timer.isActive() and not circuit.result.faults:
+                self.single_step()
+        QTimer.singleShot(180,finish)
+
     def update_interactive_inputs(self, recalculate=True):
         """Map environmental scene props to the supported sensor models."""
         if not self.circuit: return
         matches=[item for item in self.symbols.values() if item.definition.name == "Zapałka"]
         targets=[item for item in self.symbols.values() if item.definition.name == "Cel ultradźwiękowy"]
         people=[item for item in self.symbols.values() if item.definition.name == "Osoba"]
+        magnets=[item for item in self.symbols.values() if item.definition.name == "Magnes"]
+        previous=getattr(self,"_magnet_last_positions",{})
+        now_time=perf_counter()
+        elapsed=max(.005,min(.1,now_time-getattr(self,"_magnet_sample_time",now_time)))
+        self._magnet_sample_time=now_time
+        velocities={}
+        for magnet in magnets:
+            now=magnet.scenePos(); old=previous.get(magnet.component.id,now)
+            delta=now-old
+            velocities[magnet.component.id]=QPointF(delta)
+        self._magnet_last_positions={m.component.id:QPointF(m.scenePos()) for m in magnets}
         changed=False
         for device in self.circuit.devices:
             item=self.symbols.get(device.component.id)
             if not item: continue
             sensor=QPointF(device.component.x,device.component.y)
+            if device.kind=="inductor" and item.definition.symbol=="magnet_coil":
+                emf=0.0
+                for magnet in magnets:
+                    delta=velocities.get(magnet.component.id,QPointF())
+                    distance=hypot(magnet.scenePos().x()-sensor.x(),magnet.scenePos().y()-sensor.y())
+                    if distance<=120 and self._magnet_coil_locks.get(magnet.component.id)==device.component.id:
+                        local_delta= item.mapFromScene(magnet.scenePos()) - item.mapFromScene(magnet.scenePos()-delta)
+                        if abs(local_delta.x())>.01:
+                            speed=local_delta.x()/elapsed
+                            emf=max(-12.0,min(12.0,speed*.012*(1-distance/190)))
+                    else:
+                        emf=0.0
+                if device.parameters.get("sim_induced_voltage") != emf:
+                    device.parameters["sim_induced_voltage"]=emf
+                    changed=True
             if device.kind=="ultrasonic":
                 base=getattr(self,"_interactive_base_distances",{}).get(device.component.id,float(device.parameters.get("sim_distance",1.0)))
                 distances=[hypot(target.scenePos().x()-sensor.x(),target.scenePos().y()-sensor.y()) for target in targets]
@@ -920,6 +1169,12 @@ class SimulationWindow(QWidget):
                     device.parameters["sim_active"]=state; changed=True
                 item.component.properties["sim_motion_detected"]=state
                 item.update()
+            elif device.kind=="digital_sensor" and any(term in device.parameters.get("name","").casefold() for term in ("magnetic","magnes")):
+                active=any(hypot(magnet.scenePos().x()-sensor.x(),magnet.scenePos().y()-sensor.y())<=120 for magnet in magnets)
+                state="true" if active else "false"
+                if device.parameters.get("sim_active")!=state:
+                    device.parameters["sim_active"]=state; changed=True
+                item.component.properties["sim_magnet_detected"]=state; item.update()
             elif device.kind=="analog_sensor" and item.definition.name=="Czujnik Płomienia":
                 active=any(match.component.properties.get("sim_lit")=="true" and
                            (match.scenePos()-sensor).manhattanLength()<180 for match in matches)
@@ -1104,8 +1359,57 @@ class SimulationWindow(QWidget):
             item.setPen(QPen(color,2))
             item.setToolTip(f"{voltage:.6g} V")
         colours = {"red":"#ff4433","green":"#48ff55","blue":"#4488ff","yellow":"#ffee44","orange":"#ff9922","white":"#ffffff","ir":"#9f63cb"}
+        transmitting=False
+        for transmitter in (x for x in self.symbols.values() if x.definition.symbol=="rf_antenna_tx"):
+            try:
+                a,b=(self.circuit.netlist.pins[transmitter.component.id,i] for i in range(2))
+                active=abs(result.voltages.get(a,0)-result.voltages.get(b,0))>.1
+            except (KeyError,IndexError): active=False
+            transmitter.component.properties["sim_rf_active"]="true" if active else "false"
+            transmitter.update(); transmitting|=active
+        active_components=set()
+        for index,part in enumerate(self.circuit.parts):
+            if index in self.circuit.disabled or part.result.faults:
+                continue
+            ids={d.component.id for d in part.devices}
+            energized=any(abs(result.currents.get(cid) or 0) > 1e-9 for cid in ids)
+            if not energized:
+                for cid in ids:
+                    nodes=[self.circuit.netlist.pins.get((cid,i))
+                           for i in range(len(self.symbols[cid].definition.pins))] if cid in self.symbols else []
+                    values=[result.voltages.get(n,0) for n in nodes if n is not None]
+                    if values and max(values)-min(values) > .01:
+                        energized=True; break
+            if energized:
+                active_components.update(ids)
+                active_components.update(cid for cid,_ in part.netlist.pins)
         for cid, item in self.symbols.items():
+            connected=cid in active_components
+            item.ink_color="#c6d5df" if connected else "#496e7d"
+            item.update()
             current = result.currents.get(cid)
+            device=next((d for d in self.circuit.devices if d.component.id==cid),None)
+            if item.definition.symbol=="rf_antenna_rx":
+                item.component.properties["sim_rf_received"]="true" if transmitting else "false"
+            if device and item.definition.symbol=="motor":
+                angle=float(item.component.properties.get("sim_rotation",0))
+                if device.kind=="servo":
+                    if "EF90D" in device.parameters["name"]:
+                        last=float(getattr(item,"_rotation_time",result.time))
+                        angle+=float(device.state.get("command",0))*180*(result.time-last)
+                    else:
+                        angle=float(device.state.get("command",0))
+                elif device.kind=="dc_motor":
+                    a,b=(self.circuit.netlist.pins[cid,i] for i in (0,1))
+                    voltage=result.voltages.get(a,0)-result.voltages.get(b,0)
+                    last=float(getattr(item,"_rotation_time",result.time))
+                    angle+=360*voltage/device.parameters["sim_rated_voltage"]*(result.time-last)
+                elif device.kind=="stepper_motor":
+                    phase=math.degrees(math.atan2(device.state.get("phase1",0),device.state.get("phase0",0)))
+                    angle=phase if math.isfinite(phase) else angle
+                item._rotation_time=result.time
+                item.component.properties["sim_rotation"]=str(angle%360)
+                item.update()
             control=self.controls.get(cid)
             if control and item.definition.name=='Zasilacz laboratoryjny':
                 a,b=(self.circuit.netlist.pins[cid,i] for i in (0,1))
@@ -1169,7 +1473,7 @@ class SimulationWindow(QWidget):
             self.pause()
             self.run_button.setEnabled(True)
             self.step_button.setEnabled(False)
-            from app.ui.effects import fault_effect,ExplosionVisual,effect_seconds
+            from app.ui.effects import fault_effect,ExplosionVisual,FaultVisual,effect_seconds
             level=fault_effect(self.editor.settings)
             for cid, message in result.faults.items():
                 self.log.appendPlainText(message)
@@ -1182,7 +1486,11 @@ class SimulationWindow(QWidget):
                 marker.setPos(item.x()-15,item.y()-42)
                 self.fault_marks[cid] = marker
                 if level!="mini":
-                    visual=ExplosionVisual(level); visual.setPos(item.scenePos())
+                    lower=message.casefold()
+                    if "rezystor" in lower or "resistor" in lower: visual=FaultVisual("fire",level)
+                    elif "gpio" in lower or "short" in lower or "zwar" in lower: visual=FaultVisual("arc",level)
+                    else: visual=ExplosionVisual(level)
+                    visual.setPos(item.scenePos())
                     self.scene.addItem(visual); self.explosion_visuals.append(visual)
             self.log.appendPlainText(self.t("Stopped. Damage indication is a model threshold, not a prediction of an actual explosion.",
                 "Zatrzymano. Oznaczenie uszkodzenia jest progiem modelu, nie prognozą rzeczywistego wybuchu."))

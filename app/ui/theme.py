@@ -74,6 +74,7 @@ def apply_theme(window,settings):
         QLabel {{background:transparent;}}
         QMenuBar,QMenu,QStatusBar,QToolBar {{background:{base};color:{ink};}}
         QMenu::item:selected,QComboBox QAbstractItemView::item:selected {{background:{selected};color:{ink};}}
+QMenu::item {{padding:5px 48px 5px 24px;}}
         QToolBar {{border:1px solid {border};spacing:6px;padding:5px;}}
         QToolButton {{min-width:38px;min-height:38px;border-radius:5px;}}
         QToolButton:hover,QPushButton:hover {{background:{hover};}}

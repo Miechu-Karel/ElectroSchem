@@ -37,6 +37,7 @@ class LibraryItem:
     verified: bool = False
     pin_scope: str = ""
     show_pin_numbers: bool = True
+    layout: str = ""
 
 
 _RAW_LIBRARY: dict[str, list[str]] = {
@@ -75,6 +76,9 @@ for category, name in install_alpha134(add_catalog, terminals):
 from app.libraries.alpha139_parts import install as install_alpha139
 for category,name in install_alpha139(add_catalog,terminals):
     _RAW_LIBRARY[category].append(name)
+from app.libraries.alpha150_parts import install as install_alpha150
+for category,name in install_alpha150(add_catalog,terminals):
+    _RAW_LIBRARY[category].append(name)
 from app.libraries.alpha1311_parts import install as install_alpha1311
 for category,name in install_alpha1311(add_catalog,terminals):
     _RAW_LIBRARY[category].append(name)
@@ -109,6 +113,67 @@ def _make_item(category: str, name: str, data: dict, library_id: str = "") -> Li
     if isinstance(raw_pins, str):
         raw_pins = raw_pins.split("|")
     width, height = data.get("width", 80), data.get("height", 40)
+    layout = ""
+    if name == "Układ Scalony DS18B20":
+        layout = "bottom_ic"
+    elif category == "Mikrokontrolery i SBC" and name in {
+            "Arduino Mega 2560", "STM32 Nucleo-F401RE"}:
+        layout = "board_external"
+    elif name.startswith("Port USB") and len(raw_pins) <= 6:
+        layout = "usb"
+    elif (data.get("symbol") == "ic" or name.startswith((
+            "Moduł Ładowania TP4056", "Akcelerometr MPU6050", "Moduł Przekaźnika",
+            "Sterownik Silników Krokowych", "Konwerter Poziomów Logicznych Iduino",
+            "Przetwornik ADC", "Przetwornik DAC", "Ekspander Portów",
+            "Wzmacniacz LM324", "Komparator LM393", "Przełącznik analogowy",
+            "Mostek H L298N"))):
+        layout = "dual"
+    if layout:
+        # Preserve the pin order used by ELS wire anchors. Only change positions.
+        raw_pins = [dict(p) if isinstance(p, dict) else dict(number=str(i+1), name=str(p))
+                    for i,p in enumerate(raw_pins)]
+        if layout == "dual":
+            side_order = all(isinstance(p, dict) and "x" in p for p in raw_pins)
+            rows = ceil(len(raw_pins)/2)
+            relay4 = name == "Moduł Przekaźnika 4-kanałowy"
+            spaced = name in {"Moduł Ładowania TP4056", "Transoptor 4N35",
+                              "Układ Scalony MCP73831", "Układ Scalony XL4015"}
+            body_width = 120 if data.get("symbol") == "ic" else 200
+            width = body_width + 40
+            height = ceil((rows*20+40)/40)*40
+            if spaced:
+                height = (rows-1)*40+40
+            side_order_rows = {}
+            if side_order:
+                for left_side in (True, False):
+                    indices = sorted((i for i,p in enumerate(raw_pins) if (p["x"] < 0) == left_side),
+                                     key=lambda i: raw_pins[i]["y"])
+                    side_order_rows.update({i: row for row,i in enumerate(indices)})
+            for i,p in enumerate(raw_pins):
+                left = i < rows
+                row = i if left else (i-rows if relay4 else len(raw_pins)-1-i)
+                if side_order:
+                    left = p["x"] < 0
+                    row = side_order_rows[i]
+                p.update(x=-width/2 if left else width/2,
+                         y=(-height/2+20+row*40 if spaced else -height/2+40+row*20))
+        elif layout == "bottom_ic":
+            width, height = 160, 120
+            for i, p in enumerate(raw_pins):
+                p.update(x=-40+i*40, y=height/2)
+        elif layout == "usb":
+            width = max(160, ceil((len(raw_pins)*40+40)/40)*40)
+            height = 120
+            for i,p in enumerate(raw_pins):
+                p.update(x=-width/2+40+i*40, y=height/2)
+        else:
+            side_count = ceil(len(raw_pins)/4)
+            width = height = ceil((side_count*20+200)/40)*40
+            for i,p in enumerate(raw_pins):
+                side,row = divmod(i,side_count)
+                along = -width/2+100+row*20
+                x,y = ((-width/2,along),(along,height/2),(width/2,-along),(-along,-height/2))[side]
+                p.update(x=x,y=y)
     pins: list[PinSpec] = []
     explicit = bool(raw_pins) and isinstance(raw_pins[0], dict) and "x" in raw_pins[0]
     module = symbol in ("module", "ic", "connector", "relay", "rgb", "motor", "opto")
@@ -152,6 +217,9 @@ def _make_item(category: str, name: str, data: dict, library_id: str = "") -> Li
         else:
             x, y = (-40, 0) if index == 0 else (40, 0)
         pins.append(PinSpec(number, pin_name, x, y))
+    if name == "Optoizolator PC817":
+        pins = [PinSpec(p.number,p.name,-abs(p.x) if p.name in {"C","E"} else abs(p.x),
+                        -20 if p.name in {"A","C"} else 20) for p in pins]
     return LibraryItem(
         id=library_id or data.get("library_id") or _identifier(category, name), name=data.get("display_name", name), category=category,
         # AI i edytor użytkownika zapisują pełną nazwę pola. Starsze wpisy
@@ -162,14 +230,41 @@ def _make_item(category: str, name: str, data: dict, library_id: str = "") -> Li
         source_url=data.get("source", ""), default_unit=data.get("unit", ""),
         verified=data.get("verified", False), pin_scope=data.get("scope", "All numbered terminals of the stated variant"),
         show_pin_numbers=bool(data.get("show_pin_numbers", True)),
+        layout=layout,
     )
 
 
 BUILT_IN_ITEMS = [_make_item(category, name, CATALOG[name])
                   for category, names in _RAW_LIBRARY.items() for name in names]
+from dataclasses import replace as _replace_definition
+BUILT_IN_ITEMS = [_replace_definition(item,name="Cewka Prądotwórcza")
+                  if item.name=="Cewka na Magnes" else item for item in BUILT_IN_ITEMS]
+BUILT_IN_ITEMS = [_replace_definition(item, category="Półprzewodniki")
+                  if item.name == "Transoptor szczelinowy" else item for item in BUILT_IN_ITEMS]
 ITEM_BY_ID = {item.id: item for item in BUILT_IN_ITEMS}
 HIDDEN_NAMES.add('Płytka stykowa')
+HIDDEN_NAMES.add("Dioda LED 5mm")
+HIDDEN_NAMES.add("Układ Scalony DS18B20")
+HIDDEN_NAMES.update({
+    "Tranzystor NPN PN2222", "Potencjometr Suwakowy", "Koszyk na Akumulator 18650",
+    "Fotorezystor GL5528", "Kwarc Rezonator 16MHz", "Szyna Zasilania +5V",
+    "Szyna Zasilania +3.3V", "Szyna Zasilania +12V", "Stabilizator Liniowy LM7805",
+    "Stabilizator Liniowy LM7812", "Stabilizator AMS1117-3.3", "Stabilizator Liniowy 9V",
+    "Przetwornik DC-DC Step-Down LM2596", "Przetwornik DC-DC Step-Up MT3608",
+})
+HIDDEN_NAMES.update(d.name for d in BUILT_IN_ITEMS
+                    if d.name.startswith(("Układ Scalony LM78", "Układ Scalony LM79")))
 AVAILABLE_ITEMS = [item for item in BUILT_IN_ITEMS if item.name not in HIDDEN_NAMES]
+# Wycofane definicje są traktowane jak brakujące podczas migracji.
+BUILT_IN_ITEMS = AVAILABLE_ITEMS.copy()
+ITEM_BY_ID = {item.id: item for item in BUILT_IN_ITEMS}
+LED_CANONICAL_ID = _identifier("Półprzewodniki", "Dioda LED 3mm")
+LED_OLD_ID = _identifier("Półprzewodniki", "Dioda LED 5mm")
+from dataclasses import replace as _replace_led
+BUILT_IN_ITEMS = [_replace_led(d, name="Dioda LED", name_en="LED")
+                  if d.id == LED_CANONICAL_ID else d for d in BUILT_IN_ITEMS]
+AVAILABLE_ITEMS = BUILT_IN_ITEMS.copy()
+ITEM_BY_ID = {d.id: d for d in BUILT_IN_ITEMS}
 
 # Dawny szablon usuwamy z menu, nie z odczytu starych projektów. Zachowanie
 # definicji pozwala zobaczyć i poprawić już zapisany element zamiast go zgubić.
@@ -181,6 +276,32 @@ _LEGACY_TEMPLATE = _make_item("Własne", "Szablon Elementu Customowego", {
 
 
 def item_name(item: LibraryItem, language: str = "en") -> str:
+    if item.id in {LED_CANONICAL_ID, LED_OLD_ID}:
+        return "Dioda LED" if language.lower().startswith("pl") else "LED"
+    if language.lower().startswith("pl"):
+        short = {"Dioda Prostownicza 1N4007": "Dioda Prostownicza",
+                 "Tranzystor NPN BC547": "Tranzystor NPN",
+                 "Tranzystor PNP BC557": "Tranzystor PNP",
+                 "Tranzystor N-MOSFET IRF540N": "Tranzystor N-MOSFET"}
+        if item.name in short:
+            return short[item.name]
+    if language.lower().startswith("pl"):
+        from app.libraries.catalog_display_names import CATALOG_DISPLAY_NAMES
+        if item.id in CATALOG_DISPLAY_NAMES:
+            return CATALOG_DISPLAY_NAMES[item.id]
+    labels = {
+        "Tranzystor NPN BC547": ("Tranzystor NPN", "NPN Transistor"),
+        "Potencjometr Obrotowy": ("Potencjometr", "Potentiometer"),
+        "Stabilizator regulowany DC": ("Stabilizator DC", "DC Regulator"),
+        "Przetwornica DC-DC Step-Down": ("Przetwornica DC-DC Step-Down", "DC-DC Step-Down Converter"),
+        "Przetwornica DC-DC Step-Up": ("Przetwornica DC-DC Step-Up", "DC-DC Step-Up Converter"),
+    }
+    if item.name.startswith("Kwarc Rezonator "):
+        return "Rezonator Kwarcowy" if language.lower().startswith("pl") else "Quartz Crystal"
+    if item.name in labels:
+        return labels[item.name][0 if language.lower().startswith("pl") else 1]
+    if item.name in {"Cewka na Magnes","Cewka Prądotwórcza"}:
+        return "Cewka Prądotwórcza" if language.lower().startswith("pl") else "Generator Coil"
     from app.libraries.ic_info import label
     friendly=label(item,language)
     if friendly: return friendly
@@ -279,6 +400,8 @@ def get_instance_definition(component,custom_components=None):
 
 def get_definition(library_id: str, custom_components=None) -> LibraryItem | None:
     """Własne symbole są danymi projektu, a nie wykonywalnym kodem Pythona."""
+    if library_id == LED_OLD_ID:
+        library_id = LED_CANONICAL_ID
     if library_id in ITEM_BY_ID:
         return ITEM_BY_ID[library_id]
     if library_id == _LEGACY_TEMPLATE_ID:

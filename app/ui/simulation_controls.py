@@ -5,7 +5,78 @@ from PySide6.QtWidgets import QWidget,QVBoxLayout,QGridLayout,QLabel,QDial,QPush
 from app.ui.theme import apply_theme
 from app.core.units import format_si
 
+
+def position_control(item,panel,position):
+    position = item.component.properties.get("sim_panel_position", position)
+    r=item.scope_rect() if item.definition.name=="Oscyloskop" else item._hit_rect
+    width,height=panel.width(),panel.height(); gap=12
+    angle=int(item.component.properties.get("sim_panel_rotation","0")) % 360
+    rw,rh=(height,width) if angle in (90,270) else (width,height)
+    if position=="below": cx,cy=r.center().x(),r.bottom()+gap+rh/2
+    elif position=="left": cx,cy=r.left()-gap-rw/2,r.center().y()
+    elif position=="right": cx,cy=r.right()+gap+rw/2,r.center().y()
+    else: cx,cy=r.center().x(),r.top()-gap-rh/2
+    proxy=panel.graphics_proxy
+    proxy.setTransformOriginPoint(width/2,height/2)
+    proxy.setRotation(angle)
+    proxy.setPos(cx-width/2,cy-height/2)
+
 KEY_LABELS=(("1","2","3","A"),("4","5","6","B"),("7","8","9","C"),("*","0","#","D"))
+
+
+class EncoderControl(QWidget):
+    """Mouse-driven incremental encoder control, with a separate push button."""
+    def __init__(self, window, device):
+        super().__init__()
+        self.window,self.device=window,device
+        self.setFixedSize(140,140)
+        self.position=int(float(device.parameters.get("sim_position",0)))
+        self.last_angle=None
+        self.angle_accumulator=0.0
+
+    def paintEvent(self,event):
+        painter=QPainter(self); painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        centre=QPointF(70,70)
+        painter.setPen(QPen(QColor("#263542"),3)); painter.setBrush(QColor("#465764"))
+        painter.drawEllipse(centre,52,52)
+        painter.setPen(QPen(QColor("#9eb0bc"),2)); painter.setBrush(QColor("#34434e"))
+        painter.drawEllipse(centre,40,40)
+        count=max(1,min(32,int(float(self.device.parameters.get("sim_detents",24)))))
+        angle=(self.position%count)*360/count-90
+        from math import cos,sin,pi
+        end=QPointF(70+29*cos(angle*pi/180),70+29*sin(angle*pi/180))
+        painter.setPen(QPen(QColor("#70d6ff"),5,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
+        painter.drawLine(centre,end)
+        painter.setPen(QColor("#e2e8ec"))
+        painter.drawText(0,132,self.window.t("Drag to turn","Przeciągnij, aby obrócić"))
+
+    def mousePressEvent(self,event):
+        if event.button()==Qt.MouseButton.LeftButton:
+            dx=event.position().x()-70; dy=event.position().y()-70
+            from math import atan2,pi
+            self.last_angle=atan2(dy,dx)*180/pi
+            event.accept()
+
+    def mouseMoveEvent(self,event):
+        if self.last_angle is None or not event.buttons() & Qt.MouseButton.LeftButton: return
+        from math import atan2,pi
+        dx=event.position().x()-70; dy=event.position().y()-70
+        angle=atan2(dy,dx)*180/pi
+        delta=(angle-self.last_angle+180)%360-180
+        self.last_angle=angle
+        self.angle_accumulator+=delta
+        count=max(1,min(32,int(float(self.device.parameters.get("sim_detents",24)))))
+        step=360/count
+        detents=int(self.angle_accumulator/step)
+        if detents:
+            self.angle_accumulator-=detents*step
+            self.position=(self.position+detents)%count
+            self.window.set_simulation_input(self.device.component.id,"sim_position",self.position)
+            self.update()
+
+    def mouseReleaseEvent(self,event):
+        self.last_angle=None
+        event.accept()
 
 
 class JoystickControl(QWidget):
@@ -127,6 +198,15 @@ def add_control(window,device,item):
         panel.switch_button.released.connect(lambda:panel.switch_state.setText(window.t("Released", "Puszczony")))
         note = QLabel(window.t("LMB: move stick. RMB: momentary switch.", "LPM: przesuń gałkę. PPM: chwilowy styk."))
         note.setWordWrap(True); layout.addWidget(note)
+    elif device.kind == "encoder":
+        panel.setFixedWidth(180)
+        panel.encoder=EncoderControl(window,device)
+        layout.addWidget(panel.encoder,0,Qt.AlignmentFlag.AlignHCenter)
+        panel.switch_button=QPushButton("SW-SIG")
+        panel.switch_button.pressed.connect(lambda:window.set_simulation_input(device.component.id,"sim_closed",True))
+        panel.switch_button.released.connect(lambda:window.set_simulation_input(device.component.id,"sim_closed",False))
+        layout.addWidget(panel.switch_button)
+        layout.addWidget(QLabel("A/C/B: quadrature · SW-SIG/GND: push switch"))
     elif device.kind == "usb_keyboard":
         from app.ui.usb_keyboard import UsbKeyboard
         panel=UsbKeyboard(window,device)
@@ -198,5 +278,5 @@ def add_control(window,device,item):
     proxy=QGraphicsProxyWidget(item); proxy.setWidget(panel)
     panel.graphics_proxy=proxy
     item.setZValue(3)
-    proxy.setPos(item._hit_rect.center().x()-panel.width()/2,item._hit_rect.top()-panel.height()-12)
+    position_control(item,panel,getattr(window,"overlay_position","above"))
     return panel

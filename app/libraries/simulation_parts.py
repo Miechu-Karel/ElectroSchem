@@ -12,7 +12,12 @@ def part_behavior(d):
     if added: return added
     name = d.name
     if "Stabilizator" in name:
-        return approximate("regulator", [P("sim_dropout", "Dropout voltage", "Minimalny spadek napięcia", "V", "1.2 V" if "1117" in name else "2 V"), P("sim_max_current", "Output current limit", "Limit prądu wyjściowego", "A", "1 A")])
+        target = "12 V" if "7812" in name else "3.3 V" if "1117" in name else "5 V"
+        return approximate("regulator", [P("sim_output_voltage", "Output voltage", "Napięcie wyjściowe", "V", target),
+            P("sim_dropout", "Dropout voltage", "Minimalny spadek napięcia", "V", "1.2 V" if "1117" in name else "2 V"),
+            P("sim_max_current", "Output current limit", "Limit prądu wyjściowego", "A", "1 A"),
+            P("sim_input_min", "Minimum input voltage", "Minimalne napięcie wejściowe", "V", "3 V"),
+            P("sim_input_max", "Maximum input voltage", "Maksymalne napięcie wejściowe", "V", "24 V")])
     if "NE555" in name:
         return approximate("timer555", en="Comparator/latch model with control-voltage divider, RESET and discharge switch. 25 Ω output; no internal propagation delay.", pl="Model komparatorów i przerzutnika, dzielnik CONT, RESET i klucz rozładowujący. Wyjście 25 Ω; bez opóźnień wewnętrznych.")
     if "LM358" in name:
@@ -28,13 +33,15 @@ def part_behavior(d):
     if "MCP41010" in name:
         return approximate("digital_pot", unit="Ω", en="SPI 16-bit write/shutdown commands; initial wiper 128/256. Ideal resistance array without wiper contact resistance. Sample both clock edges.", pl="16-bitowe polecenia SPI zapisu/shutdown; początkowy suwak 128/256. Idealna drabinka bez rezystancji styku suwaka. Próbkuj oba zbocza zegara.")
     if name == "Enkoder Obrotowy":
-        return approximate("encoder", [P("sim_frequency", "Quadrature cycle frequency", "Częstotliwość cyklu kwadratury", "Hz", "2 Hz"), CONTACT], en="Continuous ideal quadrature contacts A/C/B and clickable push switch; no bounce.", pl="Ciągła idealna kwadratura styków A/C/B i klikany przycisk; bez drgań styków.")
+        return approximate("encoder", [P("sim_detents", "Positions per turn", "Pozycje na obrót", default="24", minimum=1, maximum=32), P("sim_position", "Dial position", "Położenie pokrętła", default="0", minimum=0, maximum=31), CONTACT], en="Interactive quadrature contacts A/C/B and push switch; no contact bounce.", pl="Interaktywna kwadratura styków A/C/B i przycisk; bez drgań styków.")
     if "L298N" in name:
         return approximate("hbridge", en="Two enabled H bridges powered from VS, 2 Ω output stages and current-sense returns. No switching-loss or flyback-clamp model.", pl="Dwa mostki H zasilane z VS, wyjścia 2 Ω i powroty pomiarowe SENSE. Bez strat przełączania i ogranicznika przepięć.")
     if "A4988" in name or "TMC2208" in name:
         return approximate("stepper_driver", [P("sim_max_current", "Phase current limit", "Limit prądu fazy", "A", "1 A")], en="Educational full-step abstraction of STEP/DIR, enable/reset/sleep and current-limit faults. MS inputs must be LOW in this model; this is not the TMC2208 hardware microstep table. No chopper or UART.", pl="Edukacyjne przybliżenie pełnych kroków STEP/DIR, enable/reset/sleep i awarii prądu. Model wymaga MS=LOW; nie odwzorowuje sprzętowej tabeli mikrokroków TMC2208. Bez choppera i UART.")
     if "LM2596" in name or "MT3608" in name:
-        return approximate("converter", [P("sim_output_voltage", "Output voltage", "Napięcie wyjściowe", "V", "5 V"), P("sim_efficiency", "Efficiency (0–1)", "Sprawność (0–1)", default="0.9", minimum=.01, maximum=1), P("sim_max_current", "Output current limit", "Limit prądu wyjścia", "A", "1 A")], en="Averaged regulated DC model with input-power balance. No switching ripple/startup dynamics; buck/boost voltage range is enforced.", pl="Uśredniony model DC z bilansem mocy wejścia. Bez tętnień i rozruchu; uwzględnia zakres step-down/step-up.")
+        return approximate("converter", [P("sim_output_voltage", "Output voltage", "Napięcie wyjściowe", "V", "5 V"), P("sim_efficiency", "Efficiency (0–1)", "Sprawność (0–1)", default="0.9", minimum=.01, maximum=1), P("sim_max_current", "Output current limit", "Limit prądu wyjścia", "A", "1 A"),
+            P("sim_input_min","Minimum input voltage","Minimalne napięcie wejściowe","V","3 V"),
+            P("sim_input_max","Maximum input voltage","Maksymalne napięcie wejściowe","V","24 V")], en="Averaged regulated DC model with input-power balance. No switching ripple/startup dynamics; buck/boost voltage range is enforced.", pl="Uśredniony model DC z bilansem mocy wejścia. Bez tętnień i rozruchu; uwzględnia zakres step-down/step-up.")
     if "ST1167" in name:
         return approximate("level_converter", en="RX uses HV-to-LV resistor dividers; TX uses a bidirectional MOS-switch approximation and 10 kΩ pull-ups. No parasitic capacitance/timing model.", pl="RX ma dzielnik HV→LV; TX ma dwukierunkowy model klucza MOS i podciągnięcia 10 kΩ. Bez pojemności pasożytniczych i modelu czasowego.")
     if "Klawiatura Membranowa" in name or name=="Keypad 4x4":
@@ -51,6 +58,9 @@ def part_behavior(d):
     if d.symbol == "motor":
         if "NEMA" in name:
             return approximate("stepper_motor", [P("sim_resistance", "Phase resistance", "Rezystancja fazy", "Ω", "10 Ω"), P("sim_inductance", "Phase inductance", "Indukcyjność fazy", "H", "3 mH")], en="Two independent RL windings; phase currents and electrical activity only. No mechanical torque/position model.", pl="Dwa niezależne uzwojenia RL; prądy faz i aktywność elektryczna. Bez modelu momentu/pozycji mechanicznej.")
-        return approximate("servo", en="Sampled PWM: 1–2 ms commands 0–180 degrees; EF90D uses signed speed. 100 Ω supply load (50 mA at 5 V), no mechanical inertia/stall model.", pl="Próbkowane PWM: 1–2 ms steruje 0–180 stopni; EF90D steruje prędkością ze znakiem. Obciążenie 100 Ω (50 mA przy 5 V), bez bezwładności/prądu zablokowania.")
+        arm_choices=(("single","Single arm","Jednostronne ramię"),("double","Double arm","Dwustronne ramię"))
+        if "EF90D" in name:
+            arm_choices += (("quad","Four-arm cross","Czteroramienne"),("wheel","Wheel","Koło"))
+        return approximate("servo", [P("sim_arm_style","Servo arm or wheel","Ramię lub koło serwa",default="single",choices=arm_choices)], en="Sampled PWM: 1–2 ms commands 0–180 degrees; EF90D uses signed speed. A visual position indicator is shown. No mechanical inertia/stall model.", pl="Próbkowane PWM: 1–2 ms steruje 0–180 stopni; EF90D steruje prędkością ze znakiem. Widoczny jest wskaźnik położenia. Bez modelu bezwładności i prądu zablokowania.")
     from app.libraries.peripheral_models import peripheral_behavior
     return peripheral_behavior(d)

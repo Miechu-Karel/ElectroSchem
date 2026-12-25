@@ -53,7 +53,10 @@ for value in ("16MHz", "8MHz"):
     add("Kwarc Rezonator " + value, "Crystal Resonator " + value, prefix="CryRes", symbol="crystal", unit="Hz")
 add("Fotorezystor LDR", "Light Dependent Resistor", prefix="LigDepRes", symbol="ldr", unit="Ω", height=80)
 add("Termistor NTC", "NTC Thermistor", prefix="NTCThe", symbol="thermistor", unit="Ω")
-add("Enkoder Obrotowy", "Rotary Encoder", "A|C|B|SW1|SW2", prefix="RotEnc", variant="Bare incremental encoder with push switch, 5 terminals")
+add("Enkoder Obrotowy", "Rotary Encoder", terminals((1,"A",-80,40),(2,"COM",-40,40),
+    (3,"B",0,40),(4,"SW-SIG",40,40),(5,"SW-GND",80,40)),
+    prefix="RotEnc", symbol="module", width=240,height=80,
+    variant="Incremental encoder with push switch, 5 terminals")
 
 for pl, en, prefix, sym in [
     ("Prostownicza 1N4007","Rectifier Diode 1N4007","oth_1N4007__","diode"),
@@ -63,7 +66,7 @@ for pl, en, prefix, sym in [
     add("Dioda " + pl, en, "A|K", prefix=prefix, symbol=sym, height=80 if sym=="led" else 40)
 add("Dioda RGB", "RGB LED", terminals((1,"R",-80,-40),(2,"K",80,0),(3,"G",-80,0),(4,"B",-80,40)), prefix="LED", symbol="rgb", width=160,height=120,variant="4-lead common-cathode RGB LED; verify colour pin order")
 for pl, en, prefix, sym in [("NPN BC547","NPN Transistor BC547","oth_BC547__","npn"),("PNP BC557","PNP Transistor BC557","oth_BC557__","pnp")]:
-    add("Tranzystor " + pl, en, terminals((1,"C",40,-20),(2,"B",-40,0),(3,"E",40,20)), prefix=prefix, symbol=sym, height=80,
+    add("Tranzystor " + pl, en, terminals((1,"C",40,20 if sym=="pnp" else -20),(2,"B",-40,0),(3,"E",40,-20 if sym=="pnp" else 20)), prefix=prefix, symbol=sym, height=80,
         variant="onsemi TO-92, C-B-E pin order", source="https://www.onsemi.com/pdf/datasheet/bc546-d.pdf" if sym=="npn" else "https://www.onsemi.com/pdf/datasheet/bc556b-d.pdf", verified=True)
 for pl,en,prefix,sym in [("N-MOSFET IRF540N","N-MOSFET IRF540N","oth_IRF540N__","nmos"),("P-MOSFET","P-MOSFET","oth_P-MOSFET__","pmos")]:
     add("Tranzystor " + pl, en, terminals((1,"G",-40,0),(2,"D",40,-20),(3,"S",40,20)), prefix=prefix, symbol=sym, height=80, variant="TO-220 G-D-S; tab connected to D" if sym=="nmos" else "Generic G-D-S; choose actual device before wiring")
@@ -74,7 +77,7 @@ add("Tranzystor NPN PN2222", "NPN Transistor PN2222",
     source="https://www.onsemi.com/download/data-sheet/pdf/pn2222-d.pdf", verified=True)
 add("Tyrystor", "Thyristor", terminals((1,"A",-40,0),(2,"K",40,0),(3,"G",0,40)), symbol="thyristor", prefix="Thy",height=80)
 add("Triak", "Triac", terminals((1,"MT1",-40,0),(2,"MT2",40,0),(3,"G",0,40)), symbol="triac",prefix="Tri",height=80)
-add("Optoizolator PC817", "Optocoupler PC817", terminals((1,"A",-80,-20),(2,"K",-80,20),(3,"E",80,20),(4,"C",80,-20)), prefix="oth_PC817__", symbol="opto",width=160,height=120,variant="PC817 DIP-4", source="https://global.sharp/products/device/lineup/data/pdf/datasheet/pc817x_e.pdf")
+add("Optoizolator PC817", "Optocoupler PC817", terminals((1,"A",-40,-20),(2,"K",-40,20),(3,"E",40,20),(4,"C",40,-20)), prefix="oth_PC817__", symbol="opto",width=80,height=80,variant="PC817 DIP-4", source="https://global.sharp/products/device/lineup/data/pdf/datasheet/pc817x_e.pdf")
 
 # Zasilanie, symbole sieci i złącza. Szyny mają JEDEN pin, a nie pozorny
 # drugi zacisk, który istniał w poprzedniej wersji programu.
@@ -221,7 +224,7 @@ add("Wyświetlacz LCD 16x2 I2C LCM1602", "LCD 16×2 I2C LCM1602", "GND|VCC|SDA|S
 add("Wyświetlacz TFT 1.8 SPI","TFT 1.8 SPI","GND|VCC|SCK|SDA/MOSI|RESET|DC|CS|LED",prefix="TFTDis",variant="ST7735 8-pin display header; SD connector not included")
 add("Matryca LED 8x8 MAX7219","LED Matrix 8×8 MAX7219","VCC_IN|GND_IN|DIN|CS_IN|CLK_IN|VCC_OUT|GND_OUT|DOUT|CS_OUT|CLK_OUT",prefix="LEDMat",variant="MAX7219 matrix module with 5-pin input and output headers")
 add("Moduł Przekaźnika 1-kanałowy","Single Relay Module","VCC|GND|IN|COM|NC|NO",prefix="RelMod",variant="3-pin control + 3 screw terminals, no separate JD-VCC")
-add("Moduł Przekaźnika 4-kanałowy","Four Relay Module","VCC|GND|IN1|IN2|IN3|IN4|JD-VCC|COM1|NC1|NO1|COM2|NC2|NO2|COM3|NC3|NO3|COM4|NC4|NO4",prefix="RelMod",variant="4-channel optoisolated board; 6-pin input + JD-VCC + 12 relay terminals")
+add("Moduł Przekaźnika 4-kanałowy","Four Relay Module","VCC|GND|IN1|IN2|IN3|IN4|JD-VCC|COM1|NC1|NO1|COM2|NC2|NO2|COM3|NC3|NO3|COM4|NC4|NO4|NC",prefix="RelMod",variant="4-channel optoisolated board; additional NC is unconnected")
 add("Moduł Bluetooth HC-05","Bluetooth Module HC-05","EN|VCC|GND|TXD|RXD|STATE",prefix="BluMod",variant="ZS-040 6-pin carrier, not bare 34-pad HC-05 radio")
 add("Moduł Wi-Fi ESP8266 ESP-01","Wi-Fi Module ESP8266 ESP-01","GND|TXD|GPIO2|EN|GPIO0|RST|RXD|VCC",prefix="WiFMod",variant="ESP-01 2×4 header; logical order, check orientation",source="https://docs.ai-thinker.com/en/esp8266")
 add("Klawiatura Membranowa 4x4","Membrane Keypad 4×4","R1|R2|R3|R4|C1|C2|C3|C4",prefix="MemKey",variant="8-wire row/column matrix; tail order varies")

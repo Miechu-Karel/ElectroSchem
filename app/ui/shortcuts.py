@@ -64,13 +64,13 @@ class EditorShortcuts(QObject):
                 return True
             if group == "component":
                 if key == Qt.Key.Key_A:
-                    self.window.open_add_menu()
+                    self.window.open_add_menu(QCursor.pos())
                     return True
                 categories = {Qt.Key.Key_E: 0, Qt.Key.Key_S: 1, Qt.Key.Key_I: 2,
                               Qt.Key.Key_C: 3, Qt.Key.Key_M: 4, Qt.Key.Key_F: 5, Qt.Key.Key_P: 6, Qt.Key.Key_K:7}
                 categories[Qt.Key.Key_T] = 8
                 if key in categories:
-                    self.window.open_library(categories[key])
+                    self.window.open_library(categories[key], QCursor.pos())
                     return True
             elif key == Qt.Key.Key_S:
                 self.window.add_sheet()
@@ -79,7 +79,7 @@ class EditorShortcuts(QObject):
                 self.window.ai_action.trigger()
                 return True
         if key==Qt.Key.Key_F and mods==Qt.KeyboardModifier.ShiftModifier:
-            self.window.open_library(5)
+            self.window.open_library(5, QCursor.pos())
             return True
         if key==Qt.Key.Key_F and not mods:
             self.window.toggle_favorite()

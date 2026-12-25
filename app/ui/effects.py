@@ -1,6 +1,6 @@
 """Bounded visual effects; overlays never intercept input or enable actions."""
 from PySide6.QtCore import Qt,QObject,QEvent,QTimer,QRectF,QPointF
-from PySide6.QtGui import QColor,QPainter,QPen,QRadialGradient,QBrush
+from PySide6.QtGui import QColor,QPainter,QPen,QRadialGradient,QBrush,QPainterPath
 from PySide6.QtWidgets import QWidget,QApplication,QAbstractButton,QGraphicsItem
 from math import sin,cos,pi
 
@@ -53,6 +53,33 @@ class ExplosionVisual(QGraphicsItem):
         gradient.setColorAt(.4,QColor(255,125,35,round(200*(1-u)**2)))
         gradient.setColorAt(1,QColor(255,90,20,0))
         painter.setBrush(QBrush(gradient)); painter.drawEllipse(QPointF(),10+r*.22*u,10+r*.22*u)
+
+
+class FaultVisual(QGraphicsItem):
+    """Localized educational flame or electrical arc for common failures."""
+    def __init__(self,kind,level):
+        super().__init__(); self.kind=kind; self.level=level; self.progress=0.
+        self.setZValue(4); self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+    def boundingRect(self): return QRectF(-70,-110,140,155)
+    def set_progress(self,value): self.progress=float(value); self.setVisible(value<1); self.update()
+    def paint(self,painter,option,widget=None):
+        u=self.progress; alpha=round(230*(1-u)); painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.kind=="fire":
+            painter.setPen(Qt.PenStyle.NoPen)
+            for i,x in enumerate((-20,0,20)):
+                height=(48+12*(i%2))*(1-.45*u)
+                path=QPainterPath(QPointF(x-10,8))
+                path.cubicTo(x-17,-height*.35,x-5,-height*.68,x,-height)
+                path.cubicTo(x+4,-height*.55,x+16,-height*.35,x+10,8)
+                painter.setBrush(QColor(255,80+30*i,18,alpha)); painter.drawPath(path)
+                painter.setBrush(QColor(255,220,105,round(alpha*.8)))
+                painter.drawEllipse(QPointF(x,-height*.28),4,9)
+        else:
+            for i in range(12):
+                angle=2*pi*i/12+.2*i; distance=(15+45*u)*(1-.3*u)
+                end=QPointF(cos(angle)*distance,sin(angle)*distance)
+                painter.setPen(QPen(QColor(120,205,255,alpha),2))
+                painter.drawLine(QPointF(),end)
 
 class FlashOverlay(QWidget):
     def __init__(self,parent):

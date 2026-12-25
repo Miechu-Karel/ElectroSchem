@@ -118,6 +118,19 @@ class SettingsDialog(QDialog):
         directory_layout.setContentsMargins(0, 0, 0, 0)
         directory_layout.addWidget(self.directory, 1)
         directory_layout.addWidget(self.directory_button)
+        self.startup_project = QLineEdit(settings.startup_project)
+        self.startup_browse = QPushButton("…")
+        self.startup_browse.setFixedWidth(35)
+        self.startup_browse.clicked.connect(self._browse_startup)
+        startup_row = QWidget()
+        startup_layout = QHBoxLayout(startup_row)
+        startup_layout.setContentsMargins(0,0,0,0)
+        startup_layout.addWidget(self.startup_project,1)
+        startup_layout.addWidget(self.startup_browse)
+        self.startup_mode = QComboBox()
+        self.startup_mode.addItem("Continue project / Kontynuuj projekt", "continue")
+        self.startup_mode.addItem("Template / Szablon", "template")
+        self.startup_mode.setCurrentIndex(max(0,self.startup_mode.findData(settings.startup_project_mode)))
         self.code_directory=QLineEdit(settings.default_code_directory or default_code_directory())
         self.code_directory_button=QPushButton("…")
         self.code_directory_button.setFixedWidth(35)
@@ -184,6 +197,8 @@ class SettingsDialog(QDialog):
             tab=2 if field in (self.provider,self.key,self.ai_consent) else 3 if field is self.fault_effect else 1 if field in (self.standard,self.paper,self.orientation,self.grid,editor_row,code_directory_row) else 0
             self.tab_forms[tab].addRow(label,field)
         self.form=self.tab_forms[2]
+        self.form.addRow("Projekt przy uruchomieniu / Startup project", startup_row)
+        self.form.addRow("Tryb / Mode", self.startup_mode)
         # Only relevant for the OpenAI provider; keep the configured model
         # visible and editable in the AI settings instead of resetting it.
         self.form.insertRow(1, self.openai_model_label, self.openai_model)
@@ -506,6 +521,13 @@ class SettingsDialog(QDialog):
         self._rows[6].setText(self._t("OpenAI key", "Klucz OpenAI") if self.provider.currentData() == "openai" else self._t("Gemini key", "Klucz Gemini"))
         self._local_note()
 
+    def _browse_startup(self):
+        filename, _ = QFileDialog.getOpenFileName(self, self._t("Startup project","Projekt przy uruchomieniu"),
+                                                  self.startup_project.text() or file_dialog_directory(self._settings),
+                                                  "ElectroSchem (*.els)")
+        if filename:
+            self.startup_project.setText(filename)
+
     def _browse_editor(self):
         path, _ = QFileDialog.getOpenFileName(self, self._t("Select code editor", "Wybierz edytor kodu"), file_dialog_directory(self._settings), "Programs (*.exe);;All files (*)")
         if path:
@@ -577,6 +599,8 @@ class SettingsDialog(QDialog):
                 QMessageBox.warning(self, "GitHub", str(error))
                 return
         self._settings = AppSettings(
+            startup_project=self.startup_project.text().strip(),
+            startup_project_mode=self.startup_mode.currentData(),
             language=self.language.currentData(), standard=self.standard.currentText(),
             paper_size=self.paper.currentText(), orientation=self.orientation.currentData(),
             grid_visible=self.grid.isChecked(), editor_path=self.editor.currentData() or "",

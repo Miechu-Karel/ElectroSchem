@@ -5,10 +5,7 @@ from PySide6.QtGui import QColor,QPen,QFont
 
 def preview_rect(item):
     profile=item.display_profile
-    r=item._hit_rect
-    return QRectF(r.center().x()-profile.panel_width/2,
-                  r.top()-profile.panel_height-12,
-                  profile.panel_width,profile.panel_height)
+    return item.overlay_rect(profile.panel_width,profile.panel_height)
 
 
 def paint_preview(item,painter):

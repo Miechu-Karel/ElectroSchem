@@ -13,7 +13,7 @@ from datetime import datetime
 
 # ELS v5 adds schematic-only wire colors. Older releases reject these files
 # instead of silently discarding the new visual data when saving again.
-FORMAT_VERSION = 5
+FORMAT_VERSION = 6
 PAPER_SIZES_MM = {"A0": (841, 1189), "A1": (594, 841), "A2": (420, 594),
                   "A3": (297, 420), "A4": (210, 297), "A5": (148, 210)}
 
@@ -34,6 +34,7 @@ class ComponentInstance:
     value: str = ""
     unit: str = ""
     show_value: bool = True
+    geometry_signature: str = ""
 
 @dataclass
 class Wire:
@@ -135,8 +136,18 @@ class Project:
         if definition is None:
             raise ValueError(f"Unknown component / Nieznany element: {library_id}")
         from app.core.component_defaults import nominal_value
+        from app.libraries.built_in import BUILT_IN_ITEMS, item_name
+        from app.libraries.catalog_display_names import CATALOG_DISPLAY_NAMES
         value,unit=nominal_value(definition)
-        return ComponentInstance(library_id, x, y, reference=self.allocate_reference(library_id), value=value,unit=unit)
+        display_name = CATALOG_DISPLAY_NAMES.get(library_id, "")
+        if not display_name and definition in BUILT_IN_ITEMS:
+            display_name = item_name(definition, "pl")
+        elif definition in BUILT_IN_ITEMS:
+            display_name = item_name(definition, "pl")
+        from app.core.migration import geometry_signature
+        return ComponentInstance(library_id, x, y, reference=self.allocate_reference(library_id),
+                                 display_name=display_name, value=value, unit=unit,
+                                 geometry_signature=geometry_signature(definition))
 
     def ensure_references(self) -> None:
         """Nadaje oznaczenia starszym plikom, nie zmieniając prawidłowych ID."""
@@ -267,7 +278,17 @@ class Project:
                      custom_components=validated_custom, reference_counters=counters,
                      metadata=dict(metadata), id=project_id)
         result.ensure_references()
+        from app.libraries.built_in import LED_OLD_ID, LED_CANONICAL_ID
+        for sheet in result.sheets:
+            for component in sheet.components:
+                if component.library_id == LED_OLD_ID:
+                    component.library_id = LED_CANONICAL_ID
+                if component.library_id == LED_CANONICAL_ID and component.display_name in {
+                        "Dioda LED 3mm", "Dioda LED 5mm"}:
+                    component.display_name = "Dioda LED"
         result._resolve_pin_links(version)
+        from app.core.migration import migrate_geometry
+        migrate_geometry(result, version)
         return result
 
     def _resolve_pin_links(self, old_version: int) -> None:

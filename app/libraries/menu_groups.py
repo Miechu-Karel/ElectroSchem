@@ -6,6 +6,8 @@ Funkcja zwraca parę etykiet EN/PL; jedna definicja ma jedną ścieżkę menu.
 import re
 
 def secondary_locations(item):
+    if item.name == "Transoptor szczelinowy":
+        return []
     if item.symbol=='buzzer' or 'Buzzer' in item.name:
         return [('Dźwięk',('Sound','Dźwięk'))]
     if item.symbol in {"led","rgb","ldr","opto"} or "4N35" in item.name:
@@ -26,6 +28,7 @@ def library_sort_key(item):
               "Analog and mixed-signal ICs", "Analog-to-digital converters", "Digital-to-analog converters", "Motor drivers",
               "Buttons and switches", "Relays", "Displays", "Buzzers", "Light and infrared",
               "Communication and other modules", "Environment", "Motion, distance and location",
+              "Accelerometers and gyroscopes", "DIP switches",
               "Sound", "Arduino", "Raspberry Pi", "ESP32", "Other", "Motors and servos")
     families = ("Rezystor", "Potencjometr", "Fotorezystor", "Termistor", "Kondensator",
                 "Cewka", "Kwarc", "Enkoder", "Dioda Prostownicza", "Dioda Schottky",
@@ -58,9 +61,9 @@ def subgroup(item):
         if name.startswith(("Przetwornica", "Przetwornik DC-DC", "Prostownik")):
             return "Converters, rectifiers and level shifters", "Przetwornice, prostowniki i konwertery poziomów"
         if name.startswith(("Szyna", "Masa")):
-            return "Power rails and ground", "Szyny zasilania i masa"
+            return "Power sources", "Źródła zasilania"
         if name.startswith(("Bateria", "Koszyk", "Źródło", "Panel słoneczny", "Moduł Ładowania", "Kostka",'Zasilacz laboratoryjny')):
-            return "Sources and charging", "Źródła i ładowanie"
+            return "Power sources", "Źródła zasilania"
         return "Converters, rectifiers and level shifters", "Przetwornice, prostowniki i konwertery poziomów"
     if category == "Mikrokontrolery i SBC":
         if "ESP32" in name:
@@ -87,6 +90,10 @@ def subgroup(item):
             return "Unverified parts", "Układy niezweryfikowane"
         return "Analog and mixed-signal ICs", "Układy analogowe i mieszane"
     if category == "Czujniki":
+        if name.startswith("DIP-Switch "):
+            return "DIP switches", "Przełączniki DIP"
+        if any(word in name for word in ("Akcelerometr", "Accelerometer", "LSM6DS3", "MMA7660", "MPU6050", "Żyroskop", "Gyroscope")):
+            return "Accelerometers and gyroscopes", "Akcelerometry i Żyroskopy"
         if any(word in name for word in ("Temperatury", "Wilgotności", "Gazu", "Powietrza")):
             return "Environment", "Środowisko"
         if any(word in name for word in ("Odległości", "Ruchu", "MPU6050", "GPS")):

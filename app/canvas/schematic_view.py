@@ -81,6 +81,20 @@ class PaperScene(QGraphicsScene):
         painter.fillRect(rect, QColor(canvas_colors(settings)["outside"]))
         draw_page(painter, self.view._sheet, self.view.project, settings,
                   editing_field=self.view._title_field)
+        from app.core.migration import safe_mode
+        if self.view.project and safe_mode(self.view.project) and not getattr(self.view, "_exporting", False):
+            page = self.view.paper_rect()
+            painter.save()
+            painter.setClipRect(page)
+            pen = QPen(QColor("#ffd400"), 16)
+            pen.setDashPattern([1, 1])
+            painter.setPen(pen)
+            painter.drawRect(page.adjusted(8, 8, -8, -8))
+            pen.setColor(QColor("#161616"))
+            pen.setDashOffset(1)
+            painter.setPen(pen)
+            painter.drawRect(page.adjusted(8, 8, -8, -8))
+            painter.restore()
 
 class WireItem(QGraphicsPathItem):
     """boundingRect obejmuje kropki i pióro, aby nie zostawiać artefaktów."""
@@ -239,6 +253,10 @@ class SchematicView(QGraphicsView):
     def render_page(self, painter, target_rect=None):
         """Ten sam renderer w PNG/SVG/PDF; bez zaznaczeń i podglądu kabla."""
         selected = list(self.scene.selectedItems())
+        interactive = [item for item in self._component_items.values()
+                       if item.definition.category == "Elementy interaktywne" and item.isVisible()]
+        for item in interactive:
+            item.hide()
         self.scene.blockSignals(True)
         for item in selected:
             item.setSelected(False)
@@ -250,6 +268,8 @@ class SchematicView(QGraphicsView):
             target = target_rect if target_rect is not None else QRectF(painter.viewport())
             self.scene.render(painter, target, self.paper_rect(), Qt.AspectRatioMode.KeepAspectRatio)
         finally:
+            for item in interactive:
+                item.show()
             self._exporting=False
             self._apply_scene_colors(self.settings)
             for item in selected:
@@ -336,6 +356,13 @@ class SchematicView(QGraphicsView):
         self._component_items[component.id] = item
         self.scene.addItem(item)
 
+    def _component_collision(self, item, rect, excluded=()):
+        from app.core.geometry import hitboxes_overlap
+        """Touching grid edges is allowed; overlapping hit areas is not."""
+        return any(other is not item and other.component.id not in excluded
+                   and hitboxes_overlap(rect, other.mapRectToScene(other._hit_rect))
+                   for other in self._component_items.values())
+
     def refresh_component(self, component_id):
         item = self._component_items.get(component_id)
         if item:
@@ -371,9 +398,11 @@ class SchematicView(QGraphicsView):
         if not self._sheet:
             return
         if global_pos is None:
-            global_pos = QCursor.pos()
-        local = self.mapFromGlobal(global_pos)
-        point = self._snap(self.mapToScene(local))
+            from app.canvas.page import drawing_rect
+            point = drawing_rect(self._sheet).topLeft()
+        else:
+            local = self.mapFromGlobal(global_pos)
+            point = self._snap(self.mapToScene(local))
         definition = get_definition(library_id, self.project.custom_components if self.project else None)
         if definition is None:
             raise ValueError("Unknown component / Nieznany element")
@@ -389,6 +418,25 @@ class SchematicView(QGraphicsView):
         point = fit_component_position(self._sheet, preview._hit_rect, point)
         if point is None:
             raise ValueError("Component does not fit this sheet; choose a larger paper size. / Element nie mieści się na arkuszu; wybierz większy format.")
+        if global_pos is None and self._component_collision(preview,preview._hit_rect.translated(point)):
+            from app.canvas.page import drawing_regions, drawing_contains, GRID_STEP
+            from math import ceil, floor
+            found=None
+            for area in drawing_regions(self._sheet):
+                for y in range(ceil((area.top()-preview._hit_rect.top())/GRID_STEP)*GRID_STEP,
+                               floor(area.bottom()-preview._hit_rect.bottom())+1,GRID_STEP):
+                    for x in range(ceil((area.left()-preview._hit_rect.left())/GRID_STEP)*GRID_STEP,
+                                   floor(area.right()-preview._hit_rect.right())+1,GRID_STEP):
+                        candidate=QPointF(x,y)
+                        bounds=preview._hit_rect.translated(candidate)
+                        if drawing_contains(self._sheet,bounds) and not self._component_collision(preview,bounds):
+                            found=candidate
+                            break
+                    if found is not None: break
+                if found is not None: break
+            if found is not None: point=found
+        if self._component_collision(preview, preview._hit_rect.translated(point)):
+            raise ValueError("Component hitboxes overlap. / Pola elementów nakładają się.")
         project = self.project or Project(sheets=[self._sheet])
         from app.core.editor_operations import add_component
         component = add_component(project, self._sheet, library_id, point.x(), point.y(), self.settings)
@@ -1027,6 +1075,13 @@ class SchematicView(QGraphicsView):
                     self._begin_selection_group(point)
                     event.accept()
                     return
+                if item and item.data(0) == "component":
+                    if not item.isSelected():
+                        self.scene.clearSelection()
+                        item.setSelected(True)
+                    self._begin_selection_group(point)
+                    event.accept()
+                    return
                 endpoint = self._nearest_wire_endpoint(point)
                 if endpoint:
                     self._wire_gesture_points={w.id:deepcopy(w.points) for w in self._sheet.wires}
@@ -1034,6 +1089,10 @@ class SchematicView(QGraphicsView):
                     event.accept()
                     return
             if self.tool == "wire" and drawing_contains(self._sheet, point):
+                from app.core.migration import safe_mode
+                if self.project and safe_mode(self.project):
+                    event.accept()
+                    return
                 if any(QLineF(point,p).length()<8 for p,_,_,_ in self._jumper_contacts()):
                     self.setToolTip('Dodaj kabel z kategorii Kable i przesuń jego końcówkę na złącze.' if self.settings and self.settings.language=='pl' else 'Add a cable from Cables and drag its plug onto the connector.')
                     event.accept(); return
@@ -1057,6 +1116,11 @@ class SchematicView(QGraphicsView):
                     self._changed()
                 event.accept()
                 return
+            if self.tool == "comment" and self.project:
+                from app.core.migration import safe_mode
+                if safe_mode(self.project):
+                    event.accept()
+                    return
             if self.tool == "comment" and self.paper_rect().contains(point):
                 self._begin_inline_comment(self._snap(point))
                 event.accept()
@@ -1299,6 +1363,9 @@ class SchematicView(QGraphicsView):
             self.delete_selected()
 
     def paste_selection(self, *, duplicate=False, target=None):
+        from app.core.migration import safe_mode
+        if self.project and safe_mode(self.project):
+            return False
         if duplicate:
             data = encode_selection(self.project, self._sheet, {i.data(1) for i in self.scene.selectedItems()})
             if data is None:
@@ -1351,6 +1418,7 @@ class SchematicView(QGraphicsView):
         return True
 
     def _fragment_fits(self, fragment, project):
+        bounds_seen=[]
         for component in fragment.components:
             if get_definition(component.library_id, project.custom_components) is None:
                 raise ValueError("Unknown component in clipboard / Nieznany element w schowku")
@@ -1359,6 +1427,12 @@ class SchematicView(QGraphicsView):
             bounds = item.mapRectToParent(item._hit_rect).translated(-item.pos())
             if fit_component_position(self._sheet, bounds, item.pos()) != item.pos():
                 return False
+            scene_bounds=item.mapRectToScene(item._hit_rect)
+            if self._component_collision(item,scene_bounds) or any(
+                    scene_bounds.intersected(other).width()>.01 and scene_bounds.intersected(other).height()>.01
+                    for other in bounds_seen):
+                return False
+            bounds_seen.append(scene_bounds)
         for wire in fragment.wires:
             points = [QPointF(*p) for p in wire.points] if wire.points else self._route_45_degrees(
                 QPointF(wire.start_x, wire.start_y), QPointF(wire.end_x, wire.end_y))
@@ -1396,6 +1470,8 @@ class SchematicView(QGraphicsView):
             if item.data(0) == "component":
                 bounds = item.mapRectToParent(item._hit_rect).translated(-item.pos())
                 if fit_component_position(self._sheet, bounds, destination) != destination:
+                    return False
+                if self._component_collision(item, bounds.translated(destination), ids):
                     return False
             elif not self.paper_rect().contains(destination):
                 return False
@@ -1525,7 +1601,9 @@ class SchematicView(QGraphicsView):
             cy=round((min(y for x,y in points)+max(y for x,y in points))/40)*20
             def rotate(x,y): return cx-sign*(y-cy),cy+sign*(x-cx)
             proposed=[(c,*rotate(c.x,c.y),(c.rotation+90*sign)%360) for c in members]
-            if any(not drawing_contains(self._sheet,QTransform().rotate(angle).mapRect(self._component_items[c.id]._hit_rect).translated(x,y)) for c,x,y,angle in proposed):
+            if any(not drawing_contains(self._sheet,QTransform().rotate(angle).mapRect(self._component_items[c.id]._hit_rect).translated(x,y))
+                   or self._component_collision(self._component_items[c.id],QTransform().rotate(angle).mapRect(self._component_items[c.id]._hit_rect).translated(x,y),selected)
+                   for c,x,y,angle in proposed):
                 blocked.update(c.id for c in members)
                 continue  # Reject the whole rotation at a sheet edge; never distort the asset.
             self._refreshing=True
@@ -1545,6 +1623,10 @@ class SchematicView(QGraphicsView):
         changed = bool(handled)
         for item in {i.data(1):self._component_items[i.data(1)] for i in self.scene.selectedItems() if i.data(0)=='component' and i.data(1) in self._component_items}.values():
             if item.component.id not in handled|blocked:
+                from PySide6.QtGui import QTransform
+                bounds=QTransform().rotate(item.rotation()+90*sign).mapRect(item._hit_rect).translated(item.pos())
+                if self._component_collision(item,bounds):
+                    continue
                 from app.core.editor_operations import set_rotation
                 set_rotation(item.component, item.component.rotation + 90*sign)
                 item.setRotation(item.component.rotation)

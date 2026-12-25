@@ -311,6 +311,28 @@ history below documents the implemented features and their limitations.
   operation of their real protocol, firmware, charging, storage, RF or graphics.
   Nominal voltage/current fields describe the chosen model, not hardware ratings.
 
+## Changes in alfa8
+
+- DIP switch variants keep their fixed switch count. Their 3-grid body, `OPEN`
+  marking and individual click targets agree between the editor and sandbox;
+  bit 0 selects the closed position.
+- The slotted optointerrupter uses half-size artwork and pin positions. Existing
+  wire endpoints remain at their saved coordinates, so the moved pins no longer
+  connect to old locations.
+- The magnet generator accepts a draggable magnet, produces a short induced
+  voltage pulse during perpendicular insertion or withdrawal, and holds the
+  magnet centered along the coil axis until it is pulled out.
+- Added photodiode, NPN phototransistor and four-diode bridge rectifier models.
+  The bridge rectifier is a four-junction educational approximation.
+- Python board scripts can use `serial.Serial` for UART byte streams; data
+  reaches another simulated board only when its TX and RX pins share a wired net.
+- Powered transmit antennas show pale blue propagation arcs; receiver symbols
+  detect a transmitter anywhere on the same simulation sheet.
+- Resistor overloads show a local flame and electrical faults show an arc.
+  These are visual learning cues, not physical predictions.
+- Healthy electrical islands keep advancing when another island faults.
+- The example list puts DC circuits first, AC next and fault examples last.
+
 ## Changes in alfa7
 
 - Wrapped property text reserves its full height, including at large UI fonts.
@@ -442,11 +464,14 @@ path, not the source contents; transfer the code too when moving a project.
 Every catalog board has a **digital GPIO behavioural mode**. This is a bounded
 Python AST interpreter, not Raspberry Pi OS, a CPU, Wi-Fi or full MicroPython.
 It supports assignments, functions, local helper modules, for/while/if, keyword
-arguments, GPIO reads/writes, positive sleep/sleep_ms, gpiozero LED, machine.Pin
-and RPi.GPIO. RPLCD and smbus writes couple to a connected PCF8574 LCD. Unknown
-syntax/APIs report errors. Local helper modules are interpreted by the same AST
-runtime; host modules are never imported by user code. Use schematic pin labels
-for other boards. See the alfa11 section for precise API limitations.
+arguments, GPIO reads/writes, positive sleep/sleep_ms, gpiozero LED, machine.Pin,
+RPi.GPIO and a simulated `spidev` subset. `spidev.SpiDev` supports bus 0, CE0 or
+CE1 and mode 0 or 3; transfers are routed to a wired MCP3008 on the Raspberry Pi
+SPI pins. It is a transaction-level simulation API, not a host SPI device or a
+general Linux SPI driver. RPLCD and smbus writes couple to a connected PCF8574
+LCD. Unknown syntax/APIs report errors. Local helper modules are interpreted by
+the same AST runtime; host modules are never imported by user code. Use schematic
+pin labels for other boards. See the alfa11 section for precise API limitations.
 
 Example for Raspberry Pi GPIO12 (physical header pin 32; pin 34 is GND):
 

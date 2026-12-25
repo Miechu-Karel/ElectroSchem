@@ -27,13 +27,18 @@ def behavior(d):
         params = [P("sim_output_voltage", "Output voltage (RMS for AC)", "Napięcie wyjściowe (RMS dla AC)", "V", "5 V"),
             P("sim_efficiency", "Efficiency (0–1)", "Sprawność (0–1)", default="0.9", minimum=.01, maximum=1),
             P("sim_max_current", "Output current limit", "Limit prądu wyjściowego", "A", "1 A")]
+        if name != "Przetwornica DC/AC":
+            params.extend((P("sim_input_min", "Minimum input voltage", "Minimalne napięcie wejściowe", "V", "3 V"),
+                           P("sim_input_max", "Maximum input voltage", "Maksymalne napięcie wejściowe", "V", "24 V")))
         if name == "Przetwornica DC/AC": params.append(P("sim_frequency", "Frequency", "Częstotliwość", "Hz", "50 Hz"))
         return approximate("inverter" if name == "Przetwornica DC/AC" else "converter", params,
             en="Averaged non-isolated energy-balance model; no switching ripple, transformer or USB/mains protocol.",
             pl="Uśredniony nieizolowany model bilansu energii; bez tętnień, transformatora i protokołu zasilania.")
     if name in {"Stabilizator regulowany DC", "Stabilizator Liniowy 9V"}:
         return approximate("regulator", [P("sim_output_voltage", "Output voltage", "Napięcie wyjściowe", "V", "9 V" if "9V" in name else "5 V"),
-            P("sim_dropout", "Dropout voltage", "Minimalny spadek napięcia", "V", "2 V"), P("sim_max_current", "Output current limit", "Limit prądu wyjściowego", "A", "1 A")])
+            P("sim_dropout", "Dropout voltage", "Minimalny spadek napięcia", "V", "2 V"), P("sim_max_current", "Output current limit", "Limit prądu wyjściowego", "A", "1 A"),
+            P("sim_input_min", "Minimum input voltage", "Minimalne napięcie wejściowe", "V", "3 V"),
+            P("sim_input_max", "Maximum input voltage", "Maksymalne napięcie wejściowe", "V", "24 V")])
     if name == "Komparator LM393":
         return approximate("comparator", en="Two ideal open-collector comparators. External pull-up required; no offset/delay/common-mode model.", pl="Dwa idealne komparatory z otwartym kolektorem. Wymagają podciągnięcia; bez offsetu, opóźnień i zakresu common-mode.")
     if name == "Wzmacniacz LM324":

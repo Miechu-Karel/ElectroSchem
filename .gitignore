@@ -4,6 +4,9 @@ __pycache__/
 tmp/
 output/
 *.els
+!Katalog 1.5.0alfa12.els
+!Katalog 1.5.0alfa14.els
+!Katalog 1.5.0rc1.els
 *.log
 .env
 node_modules/
