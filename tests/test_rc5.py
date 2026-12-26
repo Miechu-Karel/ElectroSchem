@@ -26,7 +26,7 @@ class RC5Tests(unittest.TestCase):
         self.assertEqual(inspect_project(project)[0][0], "overlap")
 
     def test_parts(self):
-        self.assertEqual(APP_VERSION, "1.5.0")
+        self.assertEqual(APP_VERSION, "1.5.1")
         self.assertEqual(self.parts["Transoptor szczelinowy"].category, "Półprzewodniki")
         self.assertEqual(self.parts["Optoizolator PC817"].width, self.parts["Transoptor szczelinowy"].width)
         self.assertEqual(item_name(self.parts["Tranzystor NPN BC547"], "pl"), "Tranzystor NPN")

@@ -342,7 +342,10 @@ class ComponentItem(QGraphicsObject):
             return
         if d.name == "Enkoder Obrotowy":
             body=QRectF(-100,-40,200,60)
+            p.save()
+            p.setBrush(QColor(getattr(self, "paper_color", "#ffffff")))
             p.drawRect(body)
+            p.restore()
             font=QFont("Arial"); font.setPixelSize(11); p.setFont(font)
             self._draw_fitted_label(p,self.display_name,body.adjusted(8,5,-8,-24),centered=True)
             for pin in d.pins:

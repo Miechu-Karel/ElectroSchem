@@ -1,13 +1,20 @@
 # ElectroSchem
 
-**ElectroSchem 1.5.0** is a desktop editor for electronic schematics, built
+**ElectroSchem 1.5.1** is a desktop editor for electronic schematics, built
 with Python and PySide6 (Qt). Draw circuits, connect components and prepare
 documentation without a full PCB design environment.
 
 Create multi-sheet projects, use built-in symbols or define custom components,
 save projects in the **ELS** format and export to **PDF, PNG or SVG**.
 
-### Latest stable release 1.5.0
+### Latest stable release 1.5.1
+
+Version 1.5.1 improves module housing fills and Ctrl-based multiple selection.
+The portable Windows build is on the
+[`exports/v1.5.1` branch](https://github.com/Miechu-Karel/ElectroSchem/tree/exports/v1.5.1).
+Keep `ElectroSchem.exe` together with its matching `_internal` directory.
+
+### Previous stable release 1.5.0
 
 Version 1.5.0 includes expanded component and simulation libraries, updated
 schematic symbols and pin labels, and a migration review for older projects.

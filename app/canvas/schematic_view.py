@@ -1051,6 +1051,12 @@ class SchematicView(QGraphicsView):
                 event.accept()
                 return
             if self.tool == "select":
+                if event.modifiers() & Qt.KeyboardModifier.ControlModifier and item:
+                    item.setSelected(True)
+                    if len(self.scene.selectedItems()) > 1:
+                        self._begin_selection_group(point)
+                    event.accept()
+                    return
                 if isinstance(item,ComponentItem):
                     self._wire_gesture_points={w.id:deepcopy(w.points) for w in self._sheet.wires}
                 if item and hasattr(item,'cable'):
